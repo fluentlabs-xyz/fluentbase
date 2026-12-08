@@ -12,6 +12,7 @@ which the runtime tests and benchmarks in `e2e/runtime` execute.
 
 ## Layout
 
+- `stateless-hello-world` — raw input/output via `StatelessAPI`, without blockchain context or storage.
 - `greeting` — the minimal contract: `entrypoint!` with a single `main_entry` that writes to the output.
 - `abi-solidity` — decoding and encoding Solidity ABI values by hand with `SolidityABI`.
 - `balance` — reading an account balance through `SharedAPI`.

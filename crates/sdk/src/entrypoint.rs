@@ -184,3 +184,25 @@ macro_rules! system_entrypoint {
         fn main() {}
     };
 }
+
+/// Export a raw-input `main` and empty `deploy` for a stateless application.
+/// The application receives [`crate::StatelessContextImpl`], without a chain-context header.
+#[macro_export]
+macro_rules! stateless_entrypoint {
+    ($main_func:ident) => {
+        #[cfg(target_arch = "wasm32")]
+        mod _fluentbase_stateless_entrypoint {
+            #[no_mangle]
+            extern "C" fn main() {
+                let sdk = $crate::StatelessContextImpl::new($crate::RwasmContext {});
+                super::$main_func(sdk);
+            }
+            #[no_mangle]
+            extern "C" fn deploy() {}
+        }
+        $crate::define_panic_handler!();
+        $crate::define_heap_base_allocator!();
+        #[cfg(not(target_arch = "wasm32"))]
+        fn main() {}
+    };
+}

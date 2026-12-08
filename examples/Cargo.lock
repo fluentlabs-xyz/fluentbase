@@ -2040,6 +2040,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluentbase-examples-stateless-hello-world"
+version = "0.1.0"
+dependencies = [
+ "fluentbase-sdk",
+]
+
+[[package]]
 name = "fluentbase-examples-storage"
 version = "0.1.0"
 dependencies = [
