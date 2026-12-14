@@ -88,3 +88,12 @@ Notes
   features and build accordingly.
 
 Part of the Fluentbase project: https://github.com/fluentlabs-xyz/fluentbase
+
+Root-owned execution sessions
+
+The additive `session::RootExecutionSession` API lets an STF resolve admitted code by
+hash and own non-cloneable interruption capabilities. It keeps runtime stores separate
+from the default executor and exposes nested returns before parent resumption, allowing
+the STF to settle journal checkpoints. Existing executor and import behavior remains
+compatible. See [root execution sessions](../../docs/11-root-execution-sessions.md) and
+`cargo run -p fluentbase-revm --example root_session` for a shared-state A -> B -> C example.

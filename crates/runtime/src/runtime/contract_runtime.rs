@@ -128,6 +128,15 @@ impl ContractRuntime {
         self.executor.memory_read(offset, buffer)
     }
 
+    /// Reads a suspended invocation's input after bounds checking, before allocation.
+    pub(crate) fn memory_read_into_vec(
+        &mut self,
+        offset: usize,
+        length: usize,
+    ) -> Result<Vec<u8>, TrapCode> {
+        self.executor.memory_read_into_vec(offset, length)
+    }
+
     /// Returns the linear memory currently allocated to this frame, in bytes.
     ///
     /// The store owns this memory for as long as the frame is alive — including while the frame

@@ -14,6 +14,7 @@ mod executor;
 mod metrics;
 mod module_factory;
 pub mod runtime;
+pub mod session;
 pub mod syscall_handler;
 
 pub use context::*;

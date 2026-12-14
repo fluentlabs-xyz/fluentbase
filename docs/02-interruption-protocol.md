@@ -86,3 +86,11 @@ Without this envelope contract, REVM would not know how to safely commit system-
 - Resume is root-only in current runtime flow (nested user code cannot legally drive resume directly).
 
 Protocol correctness depends on keeping these guarantees intact.
+
+## Opt-in root-owned sessions
+
+An STF can use the additive [`RootExecutionSession` API](11-root-execution-sessions.md)
+to own application continuations and resolve code after a yield. Existing executor,
+import and REVM behavior stays compatible. The root is the Rust session owner; guest
+applications still cannot call `_resume`. A child return is exposed to the root so its
+journal checkpoint can be committed or reverted before the parent continues.

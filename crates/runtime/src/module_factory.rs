@@ -22,6 +22,15 @@ impl ModuleFactory {
         INSTANCE.clone()
     }
 
+    /// Creates a private cache, independent of process-wide warmup or eviction.
+    ///
+    /// Root execution sessions use this to retain only modules they authenticated themselves.
+    pub fn new_isolated() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(ModuleFactoryInner::default())),
+        }
+    }
+
     /// Creates a factory with its own cache instead of the process-wide one.
     #[cfg(test)]
     pub(crate) fn isolated(max_bytes: usize) -> Self {
