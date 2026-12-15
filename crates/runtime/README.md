@@ -97,3 +97,17 @@ from the default executor and exposes nested returns before parent resumption, a
 the STF to settle journal checkpoints. Existing executor and import behavior remains
 compatible. See [root execution sessions](../../docs/11-root-execution-sessions.md) and
 `cargo run -p fluentbase-revm --example root_session` for a shared-state A -> B -> C example.
+
+## Verified code
+
+`VerifiedCode::new(raw, expected_hash)` checks the exact raw Keccak identity and bounded rWasm
+encoding; `from_raw` computes that identity when building a witness catalogue. Handles retain
+immutable raw bytes and the decoded module. They do not establish Wasm admission or grant system
+runtime/address privileges. Existing chain admission and journal routing remain required.
+
+`RuntimeExecutor::execute_verified` and `warmup_verified` have default implementations forwarding
+to the existing API. Executors can override them to avoid re-serializing or authenticating code.
+`with_verified_codes` installs a catalogue for one root execution and restores nested scopes on
+return or unwind. Legacy thread-local calls reuse its handles. `verified_code_for_raw` reuses a
+hash only for the identical immutable allocation owned by the active catalogue; other bytes must
+be hashed normally. Allocation addresses are cache keys only and never enter consensus state.

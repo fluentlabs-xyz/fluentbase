@@ -21,3 +21,6 @@ pub use context::*;
 #[cfg(feature = "std")]
 pub use context_wrapper::*;
 pub use executor::{default_runtime_executor, RuntimeExecutor};
+
+pub mod verified_code;
+pub use verified_code::{VerifiedCode, VerifiedCodeError};
