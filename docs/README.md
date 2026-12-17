@@ -22,6 +22,8 @@ The goal is practical understanding for contributors and auditors, not API marke
 11. [`10-running-node-locally.md`](10-running-node-locally.md) — practical local node runbook for Fluent testnet and
     mainnet.
 
+12. [`11-root-execution-sessions.md`](11-root-execution-sessions.md) — opt-in root scheduling, code preimages and shared journal ownership.
+
 ## Source-of-truth rule
 
 - Code is authoritative.

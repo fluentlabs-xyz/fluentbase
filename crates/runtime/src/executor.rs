@@ -72,6 +72,27 @@ impl RuntimeResult {
 }
 
 pub trait RuntimeExecutor {
+    /// Backward-compatible verified entry: existing executors need no new implementation.
+    /// The caller still supplies address privileges independently of immutable code identity.
+    fn execute_verified(
+        &mut self,
+        code: &crate::VerifiedCode,
+        address: Address,
+        ctx: RuntimeContext,
+    ) -> ExecutionResult {
+        self.execute(
+            BytecodeOrHash::Bytecode {
+                bytecode: code.module().clone(),
+                hash: code.hash(),
+                address,
+            },
+            ctx,
+        )
+    }
+    fn warmup_verified(&mut self, code: &crate::VerifiedCode, address: Address) {
+        self.warmup(code.module().clone(), code.hash(), address);
+    }
+
     /// Executes the entry function of the module determined by the current execution state.
     ///
     /// Returns either a finalized result.
@@ -117,11 +138,31 @@ thread_local! {
 }
 
 impl RuntimeExecutor for ThreadLocalExecutor {
+    fn execute_verified(
+        &mut self,
+        code: &crate::VerifiedCode,
+        address: Address,
+        ctx: RuntimeContext,
+    ) -> ExecutionResult {
+        LOCAL_RUNTIME_EXECUTOR
+            .with_borrow_mut(|executor| executor.execute_verified(code, address, ctx))
+    }
+    fn warmup_verified(&mut self, code: &crate::VerifiedCode, address: Address) {
+        LOCAL_RUNTIME_EXECUTOR.with_borrow_mut(|executor| executor.warmup_verified(code, address))
+    }
+
     fn execute(
         &mut self,
         bytecode_or_hash: BytecodeOrHash,
         ctx: RuntimeContext,
     ) -> ExecutionResult {
+        let address = match &bytecode_or_hash {
+            BytecodeOrHash::Bytecode { address, .. } => *address,
+            BytecodeOrHash::Hash(_) => Address::ZERO,
+        };
+        if let Some(code) = crate::verified_code::verified_code(bytecode_or_hash.code_hash()) {
+            return self.execute_verified(&code, address, ctx);
+        }
         LOCAL_RUNTIME_EXECUTOR
             .with_borrow_mut(|runtime_executor| runtime_executor.execute(bytecode_or_hash, ctx))
     }
@@ -153,6 +194,9 @@ impl RuntimeExecutor for ThreadLocalExecutor {
     }
 
     fn warmup(&mut self, bytecode: RwasmModule, hash: B256, address: Address) {
+        if let Some(code) = crate::verified_code::verified_code(hash) {
+            return self.warmup_verified(&code, address);
+        }
         LOCAL_RUNTIME_EXECUTOR
             .with_borrow_mut(|runtime_executor| runtime_executor.warmup(bytecode, hash, address))
     }

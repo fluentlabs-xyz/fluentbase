@@ -14,6 +14,7 @@ mod gas;
 mod handler;
 mod inspector;
 mod precompiles;
+pub mod preimages;
 mod result;
 mod syscall;
 #[cfg(test)]
