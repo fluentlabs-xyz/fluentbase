@@ -1,6 +1,6 @@
 use crate::{syscall_handler::*, RuntimeContextWrapper};
 use fluentbase_types::{
-    CryptoAPI, UnwrapExitCode, BLS12381_FP_SIZE, BLS12381_G1_COMPRESSED_SIZE,
+    CryptoAPI, UnwrapExitCode, B256, BLS12381_FP_SIZE, BLS12381_G1_COMPRESSED_SIZE,
     BLS12381_G1_RAW_AFFINE_SIZE, BN254_FP_SIZE, BN254_G1_RAW_AFFINE_SIZE,
     ED25519_POINT_COMPRESSED_SIZE, ED25519_POINT_DECOMPRESSED_SIZE, SECP256K1_G1_COMPRESSED_SIZE,
     SECP256K1_G1_RAW_AFFINE_SIZE, SECP256R1_G1_COMPRESSED_SIZE, SECP256R1_G1_RAW_AFFINE_SIZE,
@@ -8,6 +8,10 @@ use fluentbase_types::{
 
 #[rustfmt::skip]
 impl CryptoAPI for RuntimeContextWrapper {
+    #[inline(always)]
+    fn keccak256(data: &[u8]) -> B256 {
+        syscall_hashing_keccak256_impl(data)
+    }
     #[inline(always)]
     fn keccak256_permute(state: &mut [u64; 25]) {
         syscall_hashing_keccak256_permute_impl(state);

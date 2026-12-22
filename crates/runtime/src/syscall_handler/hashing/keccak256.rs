@@ -1,5 +1,5 @@
-/// This function will be removed in the future.
-/// We keep it only for backward compatibility with testnet.
+/// Keccak-256 of a whole message. The EVM runtime takes the opcode `KECCAK256` from it, so every EVM
+/// contract depends on it.
 use crate::RuntimeContext;
 use fluentbase_types::{keccak256, B256};
 use rwasm::{StoreTr, TrapCode, Value};

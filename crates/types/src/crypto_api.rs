@@ -1,13 +1,16 @@
 use crate::{
-    BLS12381_FP_SIZE, BLS12381_G1_COMPRESSED_SIZE, BLS12381_G1_RAW_AFFINE_SIZE, BN254_FP_SIZE,
-    BN254_G1_RAW_AFFINE_SIZE, ED25519_POINT_COMPRESSED_SIZE, ED25519_POINT_DECOMPRESSED_SIZE,
-    SECP256K1_G1_COMPRESSED_SIZE, SECP256K1_G1_RAW_AFFINE_SIZE, SECP256R1_G1_COMPRESSED_SIZE,
-    SECP256R1_G1_RAW_AFFINE_SIZE,
+    B256, BLS12381_FP_SIZE, BLS12381_G1_COMPRESSED_SIZE, BLS12381_G1_RAW_AFFINE_SIZE,
+    BN254_FP_SIZE, BN254_G1_RAW_AFFINE_SIZE, ED25519_POINT_COMPRESSED_SIZE,
+    ED25519_POINT_DECOMPRESSED_SIZE, SECP256K1_G1_COMPRESSED_SIZE, SECP256K1_G1_RAW_AFFINE_SIZE,
+    SECP256R1_G1_COMPRESSED_SIZE, SECP256R1_G1_RAW_AFFINE_SIZE,
 };
 
 /// A low-level API for cryptographic primitives used across the runtime.
 #[rustfmt::skip]
 pub trait CryptoAPI {
+    /// Keccak-256 of a whole message, padding included.
+    fn keccak256(data: &[u8]) -> B256;
+
     /// In-place `Keccak-f[1600]` permutation over 25 lanes of 64-bit.
     ///
     /// Input/Output: `state` is the 5x5x64-bit state flattened to 25 u64 words (little-endian lanes).

@@ -1,8 +1,9 @@
 use crate::{
-    BytecodeOrHash, CryptoAPI, ExitCode, NativeAPI, BLS12381_FP_SIZE, BLS12381_G1_COMPRESSED_SIZE,
-    BLS12381_G1_RAW_AFFINE_SIZE, BN254_FP_SIZE, BN254_G1_RAW_AFFINE_SIZE,
-    ED25519_POINT_COMPRESSED_SIZE, ED25519_POINT_DECOMPRESSED_SIZE, SECP256K1_G1_COMPRESSED_SIZE,
-    SECP256K1_G1_RAW_AFFINE_SIZE, SECP256R1_G1_COMPRESSED_SIZE, SECP256R1_G1_RAW_AFFINE_SIZE,
+    BytecodeOrHash, CryptoAPI, ExitCode, NativeAPI, B256, BLS12381_FP_SIZE,
+    BLS12381_G1_COMPRESSED_SIZE, BLS12381_G1_RAW_AFFINE_SIZE, BN254_FP_SIZE,
+    BN254_G1_RAW_AFFINE_SIZE, ED25519_POINT_COMPRESSED_SIZE, ED25519_POINT_DECOMPRESSED_SIZE,
+    SECP256K1_G1_COMPRESSED_SIZE, SECP256K1_G1_RAW_AFFINE_SIZE, SECP256R1_G1_COMPRESSED_SIZE,
+    SECP256R1_G1_RAW_AFFINE_SIZE,
 };
 use alloc::borrow::Cow;
 use core::convert::Into;
@@ -131,6 +132,14 @@ impl NativeAPI for RwasmContext {
 
 #[rustfmt::skip]
 impl CryptoAPI for RwasmContext {
+    #[inline(always)]
+    #[allow(deprecated, reason = "the permutation alone leaves the sponge to the contract")]
+    fn keccak256(data: &[u8]) -> B256 {
+        let mut result = B256::ZERO;
+        // SAFETY: the host reads `data.len()` bytes and writes the 32 bytes of `result`.
+        unsafe { _keccak256(data.as_ptr(), data.len() as u32, result.as_mut_ptr()) }
+        result
+    }
     #[inline(always)]
     fn keccak256_permute(state: &mut [u64; 25]) {
         unsafe { _keccak256_permute(state.as_mut_ptr() as *mut [u64; 25]) }

@@ -13,8 +13,8 @@ use crate::{
 use alloc::{borrow::Cow, vec, vec::Vec};
 use core::{cmp::min, mem::take, ops::Range};
 use fluentbase_sdk::{
-    syscall::*, Address, Bytes, ExitCode, SystemAPI, B256, EVM_MAX_INITCODE_SIZE, FUEL_DENOM_RATE,
-    STATE_MAIN, U256,
+    crypto::CryptoRuntime, syscall::*, Address, Bytes, CryptoAPI, ExitCode, SystemAPI, B256,
+    EVM_MAX_INITCODE_SIZE, FUEL_DENOM_RATE, STATE_MAIN, U256,
 };
 use revm_interpreter::{
     as_u64_saturated, as_usize_or_fail, as_usize_saturated, gas, instruction_table,
@@ -28,7 +28,7 @@ use revm_interpreter::{
     InstructionExecResult, InstructionResult, Interpreter, InterpreterAction, InterpreterTypes,
     Stack,
 };
-use revm_primitives::{wasm::wasm_max_code_size, BLOCK_HASH_HISTORY};
+use revm_primitives::{wasm::wasm_max_code_size, BLOCK_HASH_HISTORY, KECCAK_EMPTY};
 
 #[doc(hidden)]
 #[macro_export]
@@ -187,6 +187,36 @@ fn extcodecopy<
         STATE_MAIN,
     );
     interrupt_into_action(context)
+}
+
+/// KECCAK256 with the hash taken from the host.
+///
+/// The interpreter is a contract itself, so a hash computed here would run as contract code. Gas,
+/// memory growth and failures are those of [`revm_interpreter::instructions::system::keccak256`].
+fn keccak256<WIRE: InterpreterTypes, H: Host + ?Sized>(
+    context: InstructionContext<'_, H, WIRE>,
+) -> InstructionExecResult {
+    popn_top!([offset], top, context.interpreter);
+    let len = as_usize_or_fail!(context.interpreter, top);
+    gas!(
+        context.interpreter,
+        context.host.gas_params().keccak256_cost(len)
+    );
+    let hash = if len == 0 {
+        KECCAK_EMPTY
+    } else {
+        let offset = as_usize_or_fail!(context.interpreter, offset);
+        revm_interpreter::interpreter::resize_memory(
+            &mut context.interpreter.gas,
+            &mut context.interpreter.memory,
+            context.host.gas_params(),
+            offset,
+            len,
+        )?;
+        CryptoRuntime::keccak256(context.interpreter.memory.slice_len(offset, len).as_ref())
+    };
+    *top = hash.into();
+    Ok(())
 }
 
 fn extcodehash<WIRE: InterpreterTypes<Extend = InterruptionExtension>, H: HostWrapper + ?Sized>(
@@ -725,6 +755,7 @@ pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
 ) -> [Instruction<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>; 256] {
     let mut table = instruction_table::<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>();
     use revm_bytecode::opcode::*;
+    table[KECCAK256 as usize] = Instruction::new(keccak256);
     table[BALANCE as usize] = Instruction::new(balance);
     table[EXTCODESIZE as usize] = Instruction::new(extcodesize);
     table[EXTCODECOPY as usize] = Instruction::new(extcodecopy);

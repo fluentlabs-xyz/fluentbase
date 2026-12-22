@@ -1,10 +1,13 @@
 use crate::EvmTestingContextWithGenesis;
 use alloy_sol_types::{sol, SolCall};
 use core::str::from_utf8;
-use fluentbase_contracts::{FLUENTBASE_EXAMPLES_ERC20, FLUENTBASE_EXAMPLES_GREETING};
+use fluentbase_contracts::{
+    FLUENTBASE_CONTRACTS_EVM, FLUENTBASE_EXAMPLES_ERC20, FLUENTBASE_EXAMPLES_GREETING,
+};
 use fluentbase_sdk::{
-    address, bytes, calc_create_address, constructor::encode_constructor_params, Address, Bytes,
-    PRECOMPILE_BLAKE2F, PRECOMPILE_CREATE2_FACTORY, PRECOMPILE_SECP256K1_RECOVER, U256,
+    address, bytes, calc_create_address, constructor::encode_constructor_params, keccak256,
+    Address, Bytes, PRECOMPILE_BLAKE2F, PRECOMPILE_CREATE2_FACTORY, PRECOMPILE_SECP256K1_RECOVER,
+    U256,
 };
 use fluentbase_testing::{try_print_utf8_error, EvmTestingContext, TxBuilder};
 use hex_literal::hex;
@@ -791,6 +794,146 @@ fn test_nonzero_length_call_output_rejects_unrepresentable_offset() {
             "opcode {op:#04x} must reject an unrepresentable output length"
         );
     }
+}
+
+/// Copies the call's input to memory at `data_offset` and hashes `len` bytes from `offset`. Returns
+/// the gas left before the hash, the hash and the gas left after it.
+fn keccak256_bytecode(data_offset: usize, offset: U256, len: U256) -> Vec<u8> {
+    use opcode::*;
+    let mut bytecode = vec![CALLDATASIZE, PUSH0];
+    push_u256(&mut bytecode, U256::from(data_offset));
+    bytecode.extend([CALLDATACOPY, GAS]);
+    push_u256(&mut bytecode, len);
+    push_u256(&mut bytecode, offset);
+    bytecode.extend([KECCAK256, GAS]);
+    bytecode.extend([PUSH1, 64, MSTORE, PUSH1, 32, MSTORE, PUSH0, MSTORE]);
+    bytecode.extend([PUSH1, 96, PUSH0, RETURN]);
+    bytecode
+}
+
+#[test]
+fn test_keccak256_hash_and_gas() {
+    // `KECCAK256` hashes blocks of 136 bytes, the last of them with at least one byte of padding.
+    const LENGTHS: [usize; 17] = [
+        0, 1, 31, 32, 33, 64, 134, 135, 136, 137, 271, 272, 273, 408, 1_000, 1_360, 70_000,
+    ];
+    let memory_cost = |bytes: usize| {
+        let words = bytes.div_ceil(32) as u64;
+        3 * words + words * words / 512
+    };
+    let mut ctx = EvmTestingContext::default().with_full_genesis();
+    let mut next_address = U256::from(0x1000);
+    for len in LENGTHS {
+        let input: Vec<u8> = (0..len).map(|i| (i * 7 + 1) as u8).collect();
+        for data_offset in [0, 1, 31, 135] {
+            // The input itself, and the input followed by memory the opcode has to add.
+            for grown in [0, 1, 200] {
+                next_address += U256::ONE;
+                let contract = Address::from_word(next_address.into());
+                let hashed = len + grown;
+                ctx.add_evm_contract(
+                    contract,
+                    keccak256_bytecode(data_offset, U256::from(data_offset), U256::from(hashed)),
+                );
+                let output = ctx
+                    .call_evm_tx(
+                        Address::repeat_byte(0x11),
+                        contract,
+                        input.clone().into(),
+                        Some(10_000_000),
+                        None,
+                    )
+                    .into_output()
+                    .unwrap();
+                let word = |i: usize| U256::from_be_slice(&output[32 * i..32 * (i + 1)]);
+
+                let mut message = input.clone();
+                message.resize(hashed, 0);
+                let memory_before = if len == 0 { 0 } else { data_offset + len };
+                let memory_after = if hashed == 0 { 0 } else { data_offset + hashed };
+                let gas = 30 + 6 * hashed.div_ceil(32) as u64 + memory_cost(memory_after)
+                    - memory_cost(memory_before);
+                // Two pushes and the second `GAS` cost 3, 3 and 2.
+                assert_eq!(
+                    (word(1), word(0) - word(2)),
+                    (keccak256(&message).into(), U256::from(gas + 8)),
+                    "{hashed} bytes at {data_offset}, {len} of them written before"
+                );
+            }
+        }
+    }
+}
+
+/// The runtime meters itself: if the host charged fuel for the hash, or the runtime paid for its own
+/// instructions, a call with exactly the gas that the EVM asks for would fail, and the gas used
+/// would show nothing of it.
+#[test]
+fn test_keccak256_takes_exactly_the_gas_of_the_evm() {
+    use opcode::*;
+    let mut ctx = EvmTestingContext::default().with_full_genesis();
+    let cases: [(usize, usize); 6] = [
+        (0, 0),
+        (0, 32),
+        (1, 136),
+        (31, 4_096),
+        (7, 1_000_000),
+        (0, 3_000_000),
+    ];
+    for (index, (offset, len)) in cases.into_iter().enumerate() {
+        let mut bytecode = vec![];
+        push_u256(&mut bytecode, U256::from(len));
+        push_u256(&mut bytecode, U256::from(offset));
+        bytecode.extend([KECCAK256, STOP]);
+        let contract = Address::from_word(U256::from(0x2000 + index).into());
+        ctx.add_evm_contract(contract, bytecode);
+
+        let memory = if len == 0 { 0 } else { offset + len };
+        let words = memory.div_ceil(32) as u64;
+        let hash = 30 + 6 * len.div_ceil(32) as u64;
+        let gas = 21_000 + 6 + hash + 3 * words + words * words / 512;
+        for (limit, succeeds) in [(gas, true), (gas - 1, false)] {
+            let caller = Address::repeat_byte(0x11);
+            let result = ctx.call_evm_tx(caller, contract, Bytes::new(), Some(limit), None);
+            assert_eq!(
+                (result.is_success(), result.tx_gas_used()),
+                (succeeds, limit),
+                "{len} bytes at {offset} with {limit} gas"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_keccak256_range_that_does_not_fit() {
+    assert!(run_bytecode(keccak256_bytecode(
+        0,
+        UNREPRESENTABLE_OFFSET,
+        U256::ZERO
+    )));
+    for (offset, len) in [
+        (UNREPRESENTABLE_OFFSET, U256::ONE),
+        (U256::ZERO, UNREPRESENTABLE_OFFSET),
+        (U256::from(u32::MAX), U256::ONE),
+        (U256::from(u32::MAX), U256::from(u32::MAX)),
+    ] {
+        assert!(
+            !run_bytecode(keccak256_bytecode(0, offset, len)),
+            "KECCAK256 of {len} bytes at {offset} must fail"
+        );
+    }
+}
+
+#[test]
+fn test_evm_runtime_asks_host_for_keccak256() {
+    // An entry of the import section: the name with its length, then the kind, a function.
+    let import = b"\x0a_keccak256\x00";
+    assert!(
+        FLUENTBASE_CONTRACTS_EVM
+            .wasm_bytecode
+            .windows(import.len())
+            .any(|bytes| bytes == import),
+        "the EVM runtime hashes by itself"
+    );
 }
 
 /// A `CALL`/`CALLCODE` forwarding `value` to `callee`; returns the call's success flag as a word.
