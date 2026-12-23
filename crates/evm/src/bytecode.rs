@@ -2,11 +2,16 @@
 //!
 //! Stores padded bytecode, original length, jump table, and code hash for
 //! fast interpreter setup and inexpensive serialization.
-use bincode::{
-    de::read::SliceReader, decode_from_reader, enc::write::SliceWriter, encode_into_writer, error,
-};
+use alloc::vec::Vec;
+use bincode::{borrow_decode_from_slice, enc::write::SliceWriter, encode_into_writer, error};
 use fluentbase_sdk::{Bytes, B256};
 use revm_bytecode::{Bytecode, JumpTable};
+
+/// Zero bytes that follow the code when it runs, whatever padding is stored with it.
+///
+/// A jump lands below the code's length, and the longest instruction, `PUSH32` as the last byte,
+/// continues 33 bytes further, at a zero: STOP.
+const PADDING: usize = 33;
 
 /// A legacy bytecode
 #[derive(Debug)]
@@ -18,7 +23,8 @@ pub struct LegacyBytecode {
 #[derive(Debug)]
 /// Bytecode plus metadata required by the interpreter.
 pub struct AnalyzedBytecode {
-    /// A padded bytecode (length might be different)
+    /// A padded bytecode as it is stored (length might be different). Its padding is only kept to
+    /// be written back unchanged: it is part of what the account's code hash covers.
     bytecode: Bytes,
     /// An original bytecode len (w/o padding)
     len: u64,
@@ -71,34 +77,60 @@ impl AnalyzedBytecode {
     }
 
     /// Deserialize from a buffer produced by `serialize`.
+    ///
+    /// A jump table of the right size is taken as it is; of any other size, the code is analyzed
+    /// again.
     pub fn deserialize(bytes: &[u8]) -> Result<Self, error::DecodeError> {
-        use alloc::vec::Vec;
-        let config = bincode::config::legacy();
-        let mut reader = SliceReader::new(bytes);
-        let hash: [u8; 32] = decode_from_reader(&mut reader, config)?;
-        let len: u64 = decode_from_reader(&mut reader, config)?;
-        let bytecode: Vec<u8> = decode_from_reader(&mut reader, config)?;
-        let _jump_table: Vec<u8> = decode_from_reader(&mut reader, config)?;
-        if len > bytecode.len() as u64 {
-            return Err(error::DecodeError::ArrayLengthMismatch {
+        // Borrowed, so that a length no input can hold is an error and not an allocation.
+        type Stored<'a> = ([u8; 32], u64, &'a [u8], &'a [u8]);
+        let ((hash, len, bytecode, jump_table), _): (Stored<'_>, usize) =
+            borrow_decode_from_slice(bytes, bincode::config::legacy())?;
+        let hash = B256::from(hash);
+        let code_len = usize::try_from(len)
+            .ok()
+            .filter(|code_len| *code_len <= bytecode.len())
+            .ok_or(error::DecodeError::ArrayLengthMismatch {
                 required: len as usize,
                 found: bytecode.len(),
-            });
+            })?;
+        if jump_table.len() != code_len.div_ceil(8) {
+            return Ok(Self::new(
+                Bytes::copy_from_slice(&bytecode[..code_len]),
+                hash,
+            ));
         }
-        // Stored padding and jump tables are untrusted. Canonical analysis
-        // guarantees the safety invariants required by Bytecode::new_analyzed.
-        Ok(Self::new(
-            Bytes::from(bytecode).slice(..len as usize),
-            B256::from(hash),
-        ))
+        // SECURITY: whether a jump is valid is taken here from the stored table, unchecked. A
+        // false mark would run push data as code, and a missing one would fail a valid jump. The
+        // trust rests on two things:
+        // - the account's code hash covers the whole blob, table included, so neither a caller
+        //   nor a prover can offer another table for an account;
+        // - only this crate's canonical analysis writes the blob: at contract creation, in the
+        //   genesis build and in the host's upgrade of an EVM contract. Whoever may replace the
+        //   EVM runtime could write a false one, but could as well run any code.
+        // So the rule for what marks a JUMPDEST may never change under
+        // `ETHEREUM_METADATA_VERSION_ANALYZED`: tables written before the change would keep the
+        // old rule for good. Another rule needs another version byte, known to all nodes first.
+        // Memory safety does not rest on this, see `into_bytecode`.
+        Ok(Self {
+            bytecode: Bytes::copy_from_slice(bytecode),
+            len,
+            jump_table: JumpTable::from_slice(jump_table, code_len),
+            hash,
+        })
     }
 
-    /// Restore executable bytecode from components produced by canonical analysis.
+    /// Restore executable bytecode, followed by fresh padding.
     pub(crate) fn into_bytecode(self) -> Bytecode {
-        // SAFETY: The fields are private, and both constructors (new and
-        // deserialize) obtain padding and jump tables from Bytecode::new_legacy.
-        // This preserves the trailing STOP and complete immediate-read padding.
-        unsafe { Bytecode::new_analyzed(self.bytecode, self.len as usize, self.jump_table) }
+        let len = self.len();
+        let mut padded = Vec::with_capacity(len + PADDING);
+        padded.extend_from_slice(self.as_slice());
+        padded.resize(len + PADDING, 0);
+        // SAFETY: `new_analyzed` needs padding that no instruction reads past. A jump is valid
+        // only below the bit length of the table, which both constructors make equal to `len`,
+        // so the program counter passes `len` only by running off the last instruction. That
+        // instruction starts below `len` and reads at most 32 bytes, and the zero after them is
+        // a STOP: nothing past `len + PADDING` is read, whatever the table marks.
+        unsafe { Bytecode::new_analyzed(padded.into(), len, self.jump_table) }
     }
 
     /// Hash of the original bytecode.
@@ -131,8 +163,16 @@ impl AnalyzedBytecode {
 
 #[cfg(test)]
 mod tests {
-    use crate::bytecode::AnalyzedBytecode;
+    use crate::{bytecode::AnalyzedBytecode, types::InterruptingInterpreter};
     use fluentbase_sdk::{hex, Bytes, SharedContextInputV1, B256};
+    use revm_bytecode::Bytecode;
+    use revm_interpreter::{
+        host::DummyHost,
+        instructions::{gas_table, instruction_table},
+        interpreter_types::{Jumps, LoopControl},
+        Gas,
+    };
+    use revm_primitives::hardfork::SpecId;
 
     #[test]
     fn empty_bytecode_can_initialize_the_interpreter() {
@@ -156,27 +196,240 @@ mod tests {
         assert!(vm.interpreter.bytecode.original_byte_slice().is_empty());
     }
 
+    /// The stored form, with every field as given.
+    fn blob(hash: B256, len: u64, padded: &[u8], table: &[u8]) -> Vec<u8> {
+        let mut blob = hash.to_vec();
+        blob.extend(len.to_le_bytes());
+        blob.extend((padded.len() as u64).to_le_bytes());
+        blob.extend(padded);
+        blob.extend((table.len() as u64).to_le_bytes());
+        blob.extend(table);
+        blob
+    }
+
+    fn canonical(code: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let analyzed = Bytecode::new_legacy(Bytes::copy_from_slice(code));
+        let table = analyzed.legacy_jump_table().unwrap().as_slice().to_vec();
+        (analyzed.bytecode().to_vec(), table)
+    }
+
+    fn serialized(analyzed: &AnalyzedBytecode) -> Vec<u8> {
+        let mut encoded = vec![0; analyzed.hint_size()];
+        analyzed.serialize(&mut encoded).unwrap();
+        encoded
+    }
+
+    /// Runs the code instruction by instruction and checks that each one lies, with its
+    /// immediate, inside the code and its padding. Returns (pc, opcode, gas, stack) of each step
+    /// and how the run ended.
+    fn run(analyzed: AnalyzedBytecode, spec: SpecId) -> (Vec<(usize, u8, u64, usize)>, String) {
+        let mut vm =
+            crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), analyzed);
+        vm.interpreter.runtime_flag.spec_id = spec;
+        vm.interpreter.gas = Gas::new(3000);
+        let end = vm.interpreter.bytecode.bytecode().len();
+        let instructions = instruction_table::<InterruptingInterpreter, DummyHost>();
+        let gas = gas_table();
+        let mut host = DummyHost::new(spec);
+        let mut steps = vec![];
+        loop {
+            let pc = vm.interpreter.bytecode.pc();
+            assert!(pc < end, "opcode at {pc} is outside of {end} bytes");
+            let opcode = vm.interpreter.bytecode.opcode();
+            let immediate = match opcode {
+                0x60..=0x7f => opcode as usize - 0x5f,
+                0xe6..=0xe8 => 1,
+                _ => 0,
+            };
+            assert!(
+                pc + immediate < end,
+                "{opcode:#04x} at {pc} reads outside of {end} bytes"
+            );
+            if opcode == 0x44 {
+                return (steps, "PREVRANDAO, which the dummy host lacks".into());
+            }
+            steps.push((
+                pc,
+                opcode,
+                vm.interpreter.gas.remaining(),
+                vm.interpreter.stack.len(),
+            ));
+            if let Err(error) = vm.interpreter.step(&instructions, &gas, &mut host) {
+                return (
+                    steps,
+                    format!("{error:?} {:?}", vm.interpreter.bytecode.action()),
+                );
+            }
+        }
+    }
+
+    /// Xorshift: the same codes on every run.
+    struct Random(u64);
+
+    impl Random {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, end: usize) -> usize {
+            (self.next() % end as u64) as usize
+        }
+
+        /// Code that jumps a lot, into push data and past its end too.
+        fn code(&mut self, len: usize) -> Vec<u8> {
+            let mut code = vec![];
+            while code.len() < len {
+                match self.below(8) {
+                    0 | 1 => code.push(0x5b),
+                    2 => {
+                        let data = self.below(32);
+                        code.push(0x60 + data as u8);
+                        code.extend((0..self.below(data + 2)).map(|i| [0x5b, 0x60, 0][i % 3]));
+                    }
+                    3 | 4 => {
+                        code.extend([0x5f, 0x61]);
+                        code.extend((self.below(len + 40) as u16).to_be_bytes());
+                        code.push([0x56, 0x57][self.below(2)]);
+                    }
+                    5 => code.push(0xe6 + self.below(3) as u8),
+                    6 => code.push([0x5f, 0x80, 0x58, 0x38, 0x01, 0x50, 0x90, 0x00][self.below(8)]),
+                    _ => code.push(self.next() as u8),
+                }
+            }
+            code.truncate(len);
+            code
+        }
+    }
+
     #[test]
-    fn deserialization_rebuilds_untrusted_padding_and_jump_table() {
-        use revm_bytecode::JumpTable;
-        let untrusted = AnalyzedBytecode {
-            bytecode: Bytes::from_static(&[0x7f]), // truncated PUSH32, no STOP padding
-            len: 1,
-            jump_table: JumpTable::default(),
-            hash: B256::ZERO,
-        };
-        let mut encoded = vec![0; untrusted.hint_size()];
-        untrusted.serialize(&mut encoded).unwrap();
-        let decoded = AnalyzedBytecode::deserialize(&encoded).unwrap();
-        let expected = AnalyzedBytecode::new(untrusted.bytecode, B256::ZERO);
-        assert_eq!(decoded.bytecode, expected.bytecode);
+    fn honest_blobs_run_as_canonical_analysis_does() {
+        let mut random = Random(0x9e37_79b9_7f4a_7c15);
+        let mut codes = vec![vec![], vec![0x5b; 24_576], vec![0; 24_576]];
+        codes.extend((0..=u8::MAX).map(|byte| vec![byte]));
+        codes.extend([24_575, 24_576].map(|len| random.code(len)));
+        // code that ends inside a PUSH, after none, some and all but one of its data
+        for push in 0x60..=0x7fu8 {
+            for data in [0, (push as usize - 0x60) / 2, push as usize - 0x60] {
+                codes.push([vec![0x5b, push], vec![0x5b; data]].concat());
+            }
+        }
+        for _ in 0..5_000 {
+            let len = random.below(90);
+            codes.push(random.code(len));
+        }
+        let hash = B256::repeat_byte(7);
+        for code in codes {
+            let (padded, table) = canonical(&code);
+            let mut paddings = vec![padded.clone()];
+            // revm 8 wrote no byte for the immediate of a final DUPN, SWAPN or EXCHANGE
+            if code.last().is_some_and(|last| (0xe6..=0xe8).contains(last)) {
+                paddings.push(padded[..padded.len() - 1].to_vec());
+            }
+            // and empty code was once stored without a STOP
+            if code.is_empty() {
+                paddings.push(vec![]);
+            }
+            for padded in paddings {
+                let stored = blob(hash, code.len() as u64, &padded, &table);
+                let load = || AnalyzedBytecode::deserialize(&stored).unwrap();
+                assert_eq!(serialized(&load()), stored, "{code:02x?}");
+                assert_eq!((load().as_slice(), load().hash()), (&code[..], hash));
+                let loaded = load().into_bytecode();
+                assert_eq!(loaded.legacy_jump_table().unwrap().as_slice(), &table[..]);
+                assert_eq!(loaded.original_byte_slice(), &code[..]);
+                for spec in [SpecId::OSAKA, SpecId::AMSTERDAM] {
+                    let analyzed = AnalyzedBytecode::new(code.clone().into(), hash);
+                    assert_eq!(run(load(), spec), run(analyzed, spec), "{code:02x?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn forged_blobs_stay_in_the_code_and_its_padding() {
+        let mut random = Random(0x1234_5678_9abc_def1);
+        let mut codes: Vec<Vec<u8>> = (0..80).map(|len| random.code(len)).collect();
+        // the furthest read: each PUSH as the last byte, reached through a mark on every byte
+        codes.extend((0x60..=0x7f).map(|push| [vec![0x5b; 9], vec![push]].concat()));
+        for code in codes {
+            let (canonical_padded, canonical_table) = canonical(&code);
+            for table_len in 0..code.len().div_ceil(8) + 4 {
+                for padding in [0, 1, 32, 33, 34, 100] {
+                    let mut padded = code.clone();
+                    padded.resize(code.len() + padding, 0x7f);
+                    let table = vec![0xff; table_len];
+                    let stored = blob(B256::ZERO, code.len() as u64, &padded, &table);
+                    let load = || AnalyzedBytecode::deserialize(&stored).unwrap();
+                    run(load(), SpecId::AMSTERDAM);
+                    if table_len != code.len().div_ceil(8) {
+                        let expected = blob(
+                            B256::ZERO,
+                            code.len() as u64,
+                            &canonical_padded,
+                            &canonical_table,
+                        );
+                        assert_eq!(
+                            serialized(&load()),
+                            expected,
+                            "a table of {table_len} bytes"
+                        );
+                    }
+                }
+            }
+            // a length below the real one cuts code and table, one above it needs stored bytes
+            for len in 0..canonical_padded.len() as u64 + 3 {
+                for table_len in [canonical_table.len(), (len as usize).div_ceil(8)] {
+                    let table = vec![0xff; table_len];
+                    let stored = blob(B256::ZERO, len, &canonical_padded, &table);
+                    match AnalyzedBytecode::deserialize(&stored) {
+                        Ok(loaded) => {
+                            assert_eq!(loaded.len() as u64, len);
+                            run(loaded, SpecId::AMSTERDAM);
+                        }
+                        Err(_) => assert!(len > canonical_padded.len() as u64),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_length_that_the_blob_cannot_hold_is_an_error() {
+        let stored = blob(B256::ZERO, 1, &[0x5b, 0], &[1]);
+        assert!(AnalyzedBytecode::deserialize(&stored).is_ok());
+        // the lengths of the code, of the padded code and of the table
+        for at in [32, 40, 50] {
+            for len in [4, u32::MAX as u64 + 2, u64::MAX] {
+                let mut forged = stored.clone();
+                forged[at..at + 8].copy_from_slice(&len.to_le_bytes());
+                assert!(
+                    AnalyzedBytecode::deserialize(&forged).is_err(),
+                    "{len} at {at}"
+                );
+            }
+        }
+    }
+
+    /// The trust that `deserialize` describes: nothing but the account's code hash and the
+    /// runtime that wrote the blob stands between a false mark and a jump into push data.
+    #[test]
+    fn stored_jump_table_is_taken_without_analysis_and_stored_padding_is_not() {
+        // PUSH1 JUMPDEST, PUSH32 without its data
+        let code = [0x60, 0x5b, 0x7f];
+        let stored = blob(B256::ZERO, 3, &code, &[0b010]);
+        let loaded = AnalyzedBytecode::deserialize(&stored).unwrap();
+        assert_eq!(serialized(&loaded), stored);
+        let bytecode = loaded.into_bytecode();
+        let table = bytecode.legacy_jump_table().unwrap();
         assert_eq!(
-            decoded.jump_table.as_slice(),
-            expected.jump_table.as_slice()
+            [0, 1, 2, 3].map(|pc| table.is_valid(pc)),
+            [false, true, false, false]
         );
-        assert!(decoded.bytecode.len() > 32);
-        let vm = crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), decoded);
-        assert_eq!(vm.interpreter.bytecode.original_byte_slice(), &[0x7f]);
+        assert_eq!(bytecode.original_byte_slice(), &code);
+        assert_eq!(bytecode.bytecode()[3..], [0; 33]);
     }
 
     #[test]

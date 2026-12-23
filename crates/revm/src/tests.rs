@@ -627,6 +627,60 @@ mod code_hash_tests {
     }
 
     #[test]
+    fn code_queries_do_not_depend_on_the_stored_jump_table_and_padding() {
+        // JUMPDEST, PUSH32 with one byte of its data
+        let code = bytes!("5b7f5b");
+        let metadata = EthereumMetadata::new_analyzed(code.clone()).write_to_bytes();
+        // the table is the last byte, after its length and the padding
+        let table_len_at = metadata.len() - 9;
+        let mut false_marks = metadata.to_vec();
+        *false_marks.last_mut().unwrap() = 0xff;
+        let mut false_padding = metadata.to_vec();
+        false_padding[table_len_at - 32..table_len_at].fill(0x5b);
+        let mut long_table = metadata.to_vec();
+        long_table[table_len_at] = 3;
+        long_table.extend([0xff; 2]);
+
+        for metadata in [metadata.to_vec(), false_marks, false_padding, long_table] {
+            let target = Address::from([0x44; 20]);
+            let account_bytecode =
+                Bytecode::new_ownable_account(PRECOMPILE_EVM_RUNTIME, metadata.into());
+            let mut db = InMemoryDB::default();
+            db.insert_account_info(
+                target,
+                AccountInfo {
+                    nonce: 1,
+                    code_hash: account_bytecode.hash_slow(),
+                    code: Some(account_bytecode),
+                    ..Default::default()
+                },
+            );
+            let mut ctx = RwasmContext::new(db, RwasmSpecId::PRAGUE);
+            let mut frame = RwasmFrame::default();
+            let mut copy = code_copy_input(target).to_vec();
+            copy[28..36].copy_from_slice(&5u64.to_le_bytes());
+            for (syscall, input, expected) in [
+                (
+                    SYSCALL_ID_CODE_SIZE,
+                    code_hash_input(target),
+                    Bytes::copy_from_slice(&U256::from(3).to_le_bytes::<32>()),
+                ),
+                (
+                    SYSCALL_ID_CODE_HASH,
+                    code_hash_input(target),
+                    Bytes::copy_from_slice(revm::primitives::keccak256(&code).as_slice()),
+                ),
+                (SYSCALL_ID_CODE_COPY, copy.into(), bytes!("5b7f5b0000")),
+            ] {
+                assert_eq!(
+                    execute_syscall(&mut ctx, &mut frame, syscall, input),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
     fn test_code_hash_delegated_evm_contract_is_stable_across_cold_and_warm_access() {
         let target = Address::from([0x42; 20]);
         let evm_bytecode = bytes!("6080604052600055");

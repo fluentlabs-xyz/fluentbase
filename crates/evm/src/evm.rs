@@ -69,7 +69,6 @@ impl EthVM {
         };
         let is_static = context_input.contract_is_static();
         let gas_limit = context_input.contract_gas_limit();
-        // Canonical analysis is established by AnalyzedBytecode's constructors.
         let code_hash = analyzed_bytecode.hash();
         let bytecode = analyzed_bytecode.into_bytecode();
         let bytecode = ExtBytecode::new_with_hash(bytecode, code_hash);

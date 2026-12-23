@@ -42,10 +42,20 @@ The new upstream execution paths require separate Fluent validation before activ
 In particular, Amsterdam's EIP-8037 reservoir and refundable state-gas settlement are not
 supported by Fluent's interrupted execution path and must remain disabled.
 
-Custom ownable-account and rWasm database bytecode tags retain their existing encoding. Legacy
-EVM bytecode restored from serialized metadata is analyzed before execution rather than trusting
-stored padding or jump destinations; the metadata wire format is unchanged. Optional reth-core
-account extensions remain disabled in normal Fluent builds.
+Custom ownable-account and rWasm database bytecode tags retain their existing encoding. Optional
+reth-core account extensions remain disabled in normal Fluent builds.
+
+EVM bytecode restored from serialized metadata runs with its stored jump table when the table has
+exactly one bit per code byte, and is analyzed again when it has another size. Stored padding is
+never executed: the runtime appends its own zero bytes. The metadata wire format is unchanged. The
+stored table is trusted because the account's code hash covers it and only canonical analysis writes
+it. Therefore:
+
+- The rule for what marks a `JUMPDEST` must not change under metadata version `0x01`. Another rule
+  needs a new version byte, which every node must know before a runtime writes it.
+- Before a runtime that takes stored tables is activated, and after any upgrade of the EVM runtime,
+  compare the stored table of every EVM account with a fresh analysis: a false table no longer heals
+  on the next call.
 
 Rebuilding the node does not replace deployed runtime contracts. Publishing or activating rebuilt
 system runtimes remains a separate privileged upgrade. The historical replay limits below still
