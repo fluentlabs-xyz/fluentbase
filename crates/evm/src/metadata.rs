@@ -35,6 +35,32 @@ impl EthereumMetadata {
         })
     }
 
+    /// The hash and the original code of a contract, from either stored form. It accepts what
+    /// [`Self::read_from_bytes`] accepts, without decoding the jump table or copying the code.
+    ///
+    /// DANGER: a contract sees the result as `EXTCODESIZE`, `EXTCODEHASH` and `EXTCODECOPY`, so it
+    /// has to be the one that a node gives, for damaged forms too. All lengths are read from the
+    /// state: each is checked against the bytes that are there before it is used.
+    pub fn read_code(metadata: &Bytes) -> Option<LegacyBytecode> {
+        let (version, stored) = metadata.split_first_chunk::<32>()?;
+        if *version != ETHEREUM_METADATA_VERSION_ANALYZED {
+            return Some(LegacyBytecode {
+                hash: B256::from(*version),
+                bytecode: metadata.slice(32..),
+            });
+        }
+        // The fields of `AnalyzedBytecode::serialize`.
+        let (hash, stored) = stored.split_first_chunk::<32>()?;
+        let (len, stored) = stored.split_first_chunk::<8>()?;
+        let (padded, stored) = split_vector(stored)?;
+        split_vector(stored)?; // the jump table
+        let code = padded.get(..usize::try_from(u64::from_le_bytes(*len)).ok()?)?;
+        Some(LegacyBytecode {
+            hash: B256::from(*hash),
+            bytecode: metadata.slice_ref(code),
+        })
+    }
+
     pub fn write_to_bytes(&self) -> Bytes {
         match self {
             EthereumMetadata::Legacy(legacy_bytecode) => {
@@ -78,9 +104,96 @@ impl EthereumMetadata {
     }
 }
 
+/// Splits a vector, stored as its length and its bytes, from what follows it.
+fn split_vector(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (len, rest) = bytes.split_first_chunk::<8>()?;
+    rest.split_at_checked(usize::try_from(u64::from_le_bytes(*len)).ok()?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the decoder of the whole stored form says of the code.
+    fn decoded(metadata: &Bytes) -> Option<(B256, usize, Bytes)> {
+        let metadata = EthereumMetadata::read_from_bytes(metadata)?;
+        Some((
+            metadata.code_hash(),
+            metadata.code_size(),
+            metadata.code_copy(),
+        ))
+    }
+
+    /// Whether the decoder of the whole stored form can be asked at all: it allocates what the
+    /// length of a vector says before it looks for the bytes, and a false one can end the process.
+    fn is_decodable(metadata: &Bytes) -> bool {
+        let length = |at: usize| {
+            let bytes = metadata.get(at..at + 8)?;
+            Some(u64::from_le_bytes(bytes.try_into().unwrap()) as usize)
+        };
+        let is_sane = |length: usize| length < 1 << 28;
+        !metadata.starts_with(&ETHEREUM_METADATA_VERSION_ANALYZED[..])
+            || length(72)
+                .is_none_or(|padded| is_sane(padded) && length(80 + padded).is_none_or(is_sane))
+    }
+
+    fn assert_same_code(metadata: &Bytes) -> bool {
+        let read = EthereumMetadata::read_code(metadata)
+            .map(|code| (code.hash, code.bytecode.len(), code.bytecode));
+        if !is_decodable(metadata) {
+            assert_eq!(read, None, "{metadata}");
+            return false;
+        }
+        assert_eq!(read, decoded(metadata), "{metadata}");
+        read.is_some()
+    }
+
+    #[test]
+    fn code_read_in_place_is_the_decoded_one() {
+        let codes = [
+            Bytes::new(),
+            Bytes::from_static(&[0x60, 0x00, 0x5b]),
+            Bytes::from([0x5b; 33]),
+            Bytes::from_static(&[0x7f]),
+        ];
+        for code in codes {
+            let legacy = EthereumMetadata::new_legacy(code.clone()).write_to_bytes();
+            let analyzed = EthereumMetadata::new_analyzed(code).write_to_bytes();
+            for stored in [&legacy, &analyzed] {
+                assert!(assert_same_code(stored));
+                for len in 0..stored.len() {
+                    assert_same_code(&stored.slice(..len));
+                }
+                // bytes behind the last field
+                assert!(assert_same_code(&[&stored[..], &[7; 9]].concat().into()));
+            }
+
+            let padded = u64::from_le_bytes(analyzed[72..80].try_into().unwrap()) as usize;
+            // the lengths: of the code, of the padded code, of the jump table
+            for place in [64, 72, 80 + padded] {
+                let mut refused = 0;
+                for len in (0..=analyzed.len() as u64 + 1).chain([1 << 20]) {
+                    let mut damaged = analyzed.to_vec();
+                    damaged[place..place + 8].copy_from_slice(&len.to_le_bytes());
+                    refused += usize::from(!assert_same_code(&damaged.into()));
+                }
+                assert!(refused > 0, "the length at {place} is not checked");
+            }
+        }
+    }
+
+    #[test]
+    fn lengths_that_overflow_are_refused() {
+        let stored = EthereumMetadata::new_analyzed(Bytes::from_static(&[0x00])).write_to_bytes();
+        let padded = u64::from_le_bytes(stored[72..80].try_into().unwrap()) as usize;
+        for place in [64, 72, 80 + padded] {
+            for len in [u64::MAX, u64::MAX - 80, 1 << 63, 1 << 32] {
+                let mut damaged = stored.to_vec();
+                damaged[place..place + 8].copy_from_slice(&len.to_le_bytes());
+                assert!(EthereumMetadata::read_code(&damaged.into()).is_none());
+            }
+        }
+    }
 
     #[test]
     fn rejects_truncated_analyzed_metadata() {

@@ -855,10 +855,8 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 Some(Bytecode::OwnableAccount(ownable_account_bytecode))
                     if ownable_account_bytecode.owner_address == PRECOMPILE_EVM_RUNTIME =>
                 {
-                    EthereumMetadata::read_from_bytes(&ownable_account_bytecode.metadata)
-                        .as_ref()
-                        .map(EthereumMetadata::code_size)
-                        .unwrap_or(0)
+                    EthereumMetadata::read_code(&ownable_account_bytecode.metadata)
+                        .map_or(0, |code| code.bytecode.len())
                 }
                 code => code.as_ref().map(Bytecode::len).unwrap_or(0),
             };
@@ -897,10 +895,8 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 Some(Bytecode::OwnableAccount(ownable_account_bytecode))
                     if ownable_account_bytecode.owner_address == PRECOMPILE_EVM_RUNTIME =>
                 {
-                    EthereumMetadata::read_from_bytes(&ownable_account_bytecode.metadata)
-                        .as_ref()
-                        .map(EthereumMetadata::code_hash)
-                        .unwrap_or(B256::ZERO)
+                    EthereumMetadata::read_code(&ownable_account_bytecode.metadata)
+                        .map_or(B256::ZERO, |code| code.hash)
                 }
                 // We return code hash only if an account exists (not empty),
                 // This is a requirement from EVM.
@@ -973,9 +969,8 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 Some(Bytecode::OwnableAccount(ownable_account_bytecode))
                     if ownable_account_bytecode.owner_address == PRECOMPILE_EVM_RUNTIME =>
                 {
-                    EthereumMetadata::read_from_bytes(&ownable_account_bytecode.metadata)
-                        .as_ref()
-                        .map(EthereumMetadata::code_copy)
+                    EthereumMetadata::read_code(&ownable_account_bytecode.metadata)
+                        .map(|code| code.bytecode)
                         .unwrap_or_default()
                 }
                 code => code
