@@ -941,10 +941,14 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 code_length <= EXT_CODE_COPY_MAX_COPY_SIZE as u64,
                 MalformedBuiltinParams
             );
+            // The limit above fits a 32-bit word, an offset need not: one that does not fit is
+            // beyond any code, as is `usize::MAX`.
+            let code_length = code_length as usize;
+            let code_offset = usize::try_from(code_offset).unwrap_or(usize::MAX);
 
             // Invariant: gas is charged for the requested length, not the actual returned length.
             // This prevents gas abuse where an attacker requests a small length but expects the full bytecode.
-            charge_regular_gas!(ctx.cfg().gas_params().extcodecopy(code_length as usize));
+            charge_regular_gas!(ctx.cfg().gas_params().extcodecopy(code_length));
 
             let skip_cold = frame.interpreter.gas.remaining()
                 < ctx.cfg().gas_params().cold_account_additional_cost();
@@ -986,28 +990,25 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
             }
 
             let bytecode_len = bytecode.len();
-            let code_offset_usize = code_offset as usize;
-            let code_length_usize = code_length as usize;
 
             // If the offset is beyond bytecode, return all zeros.
-            if code_offset_usize >= bytecode_len {
-                let zeros = vec![0u8; code_length_usize];
+            if code_offset >= bytecode_len {
+                let zeros = vec![0u8; code_length];
                 return_result!(Bytes::from(zeros), Ok);
             }
 
-            let start = code_offset_usize;
-            let available = bytecode_len - start;
-            let to_copy = core::cmp::min(code_length_usize, available);
+            let available = bytecode_len - code_offset;
+            let to_copy = core::cmp::min(code_length, available);
 
             // Fast path: If no padding needed, return zero-copy slice.
-            if to_copy == code_length_usize {
-                let result = bytecode.slice(start..start + to_copy);
+            if to_copy == code_length {
+                let result = bytecode.slice(code_offset..code_offset + to_copy);
                 return_result!(result, Ok);
             }
 
             // Slow path: Padding required to reach the requested length.
-            let mut result = vec![0u8; code_length_usize];
-            result[..to_copy].copy_from_slice(&bytecode[start..start + to_copy]);
+            let mut result = vec![0u8; code_length];
+            result[..to_copy].copy_from_slice(&bytecode[code_offset..code_offset + to_copy]);
 
             return_result!(Bytes::from(result), Ok);
         }
