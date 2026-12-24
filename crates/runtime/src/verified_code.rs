@@ -1,20 +1,26 @@
 //! Immutable code identity for already-admitted rWasm. Encoding checks are not Wasm admission.
 use fluentbase_types::{bincode, keccak256, Bytes, B256, RWASM_MAX_CODE_SIZE};
 use rwasm::{RwasmModule, RwasmModuleInner};
-use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
+
+type Decoded = Result<RwasmModule, VerifiedCodeError>;
 
 #[derive(Clone, Debug)]
 pub struct VerifiedCode {
     raw: Bytes,
-    module: RwasmModule,
     hash: B256,
+    /// What the raw bytes decode to, for this handle and all its clones, once one has asked.
+    module: Arc<OnceLock<Decoded>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifiedCodeError {
     TooLarge,
     HashMismatch,
     MalformedCode,
-    TrailingBytes,
 }
 impl core::fmt::Display for VerifiedCodeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -23,44 +29,51 @@ impl core::fmt::Display for VerifiedCodeError {
 }
 impl std::error::Error for VerifiedCodeError {}
 impl VerifiedCode {
-    /// Check the exact raw identity and bounded encoding. Callers must still enforce the
-    /// chain's code-admission policy; this handle grants no address or system privileges.
+    /// Checks the exact raw identity. The bytes are not decoded: [`Self::module`] does that.
+    /// Callers must still enforce the chain's code-admission policy; this handle grants no address
+    /// or system privileges.
+    ///
+    /// DANGER: what a handle states is that these bytes have this hash, and an executor may run a
+    /// code by the hash alone. No handle may exist whose hash was not taken from its bytes.
     pub fn new(raw: Bytes, expected: B256) -> Result<Self, VerifiedCodeError> {
-        if raw.len() > RWASM_MAX_CODE_SIZE {
-            return Err(VerifiedCodeError::TooLarge);
-        }
-        if keccak256(&raw) != expected {
+        let code = Self::from_raw(raw)?;
+        if code.hash != expected {
             return Err(VerifiedCodeError::HashMismatch);
         }
-        Self::decode(raw, expected)
+        Ok(code)
     }
     pub fn from_raw(raw: Bytes) -> Result<Self, VerifiedCodeError> {
         if raw.len() > RWASM_MAX_CODE_SIZE {
             return Err(VerifiedCodeError::TooLarge);
         }
-        let hash = keccak256(&raw);
-        Self::decode(raw, hash)
-    }
-    fn decode(raw: Bytes, hash: B256) -> Result<Self, VerifiedCodeError> {
-        let (inner, used): (RwasmModuleInner, usize) = bincode::decode_from_slice(
-            &raw,
-            bincode::config::legacy().with_limit::<{ RWASM_MAX_CODE_SIZE * 16 }>(),
-        )
-        .map_err(|_| VerifiedCodeError::MalformedCode)?;
-        if used != raw.len() {
-            return Err(VerifiedCodeError::TrailingBytes);
-        }
         Ok(Self {
+            hash: keccak256(&raw),
             raw,
-            module: inner.into(),
-            hash,
+            module: Arc::default(),
         })
     }
     pub fn raw(&self) -> &Bytes {
         &self.raw
     }
-    pub fn module(&self) -> &RwasmModule {
-        &self.module
+    /// The module of the code, decoded by the first call, with a bound on what it may allocate.
+    /// Bytes behind the module are ignored, as a node ignores them.
+    ///
+    /// # Errors
+    ///
+    /// When the bytes do not begin with a module. A node cannot run such code, so whoever wanted
+    /// to run it must end the run and not make a result of the error.
+    pub fn module(&self) -> Result<&RwasmModule, VerifiedCodeError> {
+        let decode = || {
+            let limit = bincode::config::legacy().with_limit::<{ RWASM_MAX_CODE_SIZE * 16 }>();
+            let decoded = bincode::decode_from_slice::<RwasmModuleInner, _>(&self.raw, limit);
+            decoded
+                .map(|(module, _)| module.into())
+                .map_err(|_| VerifiedCodeError::MalformedCode)
+        };
+        self.module
+            .get_or_init(decode)
+            .as_ref()
+            .map_err(Clone::clone)
     }
     pub fn hash(&self) -> B256 {
         self.hash
@@ -157,7 +170,64 @@ mod tests {
         );
     }
     #[test]
-    fn exact_identity_bounded_decode_and_scopes() {
+    fn code_is_decoded_once_for_all_its_clones_and_as_a_node_does() {
+        let module = RwasmModule::empty();
+        let raw = module.serialize();
+        let code = VerifiedCode::from_raw(raw.clone().into()).unwrap();
+        assert!(
+            code.module.get().is_none(),
+            "decoded before it was asked for"
+        );
+        let clone = code.clone();
+        assert_eq!(clone.module(), Ok(&module));
+        assert_eq!(code.module.get(), Some(&Ok(module.clone())));
+
+        let trailing: Bytes = [&raw[..], &[0]].concat().into();
+        let hash = keccak256(&trailing);
+        let trailing = VerifiedCode::new(trailing, hash).unwrap();
+        assert_eq!(trailing.module(), Ok(&module));
+
+        // Hostile section lengths are rejected before allocating their requested extent.
+        let mut hostile = raw.clone();
+        hostile[3..11].copy_from_slice(&u64::MAX.to_le_bytes());
+        for bytes in [b"bad".to_vec(), raw[..raw.len() - 1].to_vec(), hostile] {
+            let code = VerifiedCode::from_raw(bytes.into()).unwrap();
+            assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
+            assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
+        }
+    }
+    #[test]
+    fn running_code_that_does_not_decode_ends_the_run() {
+        use crate::{RuntimeContext, RuntimeExecutor};
+        use fluentbase_types::{Address, BytecodeOrHash};
+        type Run = fn(&VerifiedCode);
+        let runs: [Run; 3] = [
+            |code| {
+                let context = RuntimeContext::default();
+                crate::default_runtime_executor().execute_verified(code, Address::ZERO, context);
+            },
+            |code| crate::default_runtime_executor().warmup_verified(code, Address::ZERO),
+            |code| {
+                with_verified_codes(core::slice::from_ref(code), || {
+                    let hash = BytecodeOrHash::Hash(code.hash());
+                    crate::default_runtime_executor().execute(hash, RuntimeContext::default())
+                });
+            },
+        ];
+        let code = VerifiedCode::from_raw(Bytes::from_static(b"bad")).unwrap();
+        for run in runs {
+            let end = std::panic::catch_unwind(|| run(&code)).expect_err("a result");
+            assert_eq!(
+                end.downcast_ref::<String>(),
+                Some(&format!(
+                    "code {}: verified code: MalformedCode",
+                    code.hash()
+                ))
+            );
+        }
+    }
+    #[test]
+    fn exact_identity_and_scopes() {
         let raw: Bytes = RwasmModule::empty().serialize().into();
         let code = VerifiedCode::from_raw(raw.clone()).unwrap();
         assert_eq!(code.hash(), keccak256(&raw));
@@ -165,17 +235,6 @@ mod tests {
             VerifiedCode::new(raw.clone(), B256::ZERO).unwrap_err(),
             VerifiedCodeError::HashMismatch
         );
-        let mut trailing = raw.to_vec();
-        trailing.push(0);
-        assert_eq!(
-            VerifiedCode::from_raw(trailing.into()).unwrap_err(),
-            VerifiedCodeError::TrailingBytes
-        );
-        assert!(VerifiedCode::from_raw(Bytes::from_static(b"bad")).is_err());
-        // Hostile section lengths are rejected before allocating their requested extent.
-        let mut hostile = raw.to_vec();
-        hostile[3..11].copy_from_slice(&u64::MAX.to_le_bytes());
-        assert!(VerifiedCode::from_raw(hostile.into()).is_err());
         assert!(verified_code(code.hash()).is_none());
         with_verified_codes(core::slice::from_ref(&code), || {
             assert!(verified_code_for_raw(&raw).is_some());

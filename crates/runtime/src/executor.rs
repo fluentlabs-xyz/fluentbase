@@ -71,6 +71,17 @@ impl RuntimeResult {
     }
 }
 
+/// The module of a code that is about to run.
+///
+/// DANGER: no error may come out of this. On a code that does not decode a node stops, so an exit
+/// code would be a result that the chain does not have.
+fn module_to_run(code: &crate::VerifiedCode) -> RwasmModule {
+    match code.module() {
+        Ok(module) => module.clone(),
+        Err(error) => panic!("code {}: {error}", code.hash()),
+    }
+}
+
 pub trait RuntimeExecutor {
     /// Backward-compatible verified entry: existing executors need no new implementation.
     /// The caller still supplies address privileges independently of immutable code identity.
@@ -82,7 +93,7 @@ pub trait RuntimeExecutor {
     ) -> ExecutionResult {
         self.execute(
             BytecodeOrHash::Bytecode {
-                bytecode: code.module().clone(),
+                bytecode: module_to_run(code),
                 hash: code.hash(),
                 address,
             },
@@ -90,7 +101,7 @@ pub trait RuntimeExecutor {
         )
     }
     fn warmup_verified(&mut self, code: &crate::VerifiedCode, address: Address) {
-        self.warmup(code.module().clone(), code.hash(), address);
+        self.warmup(module_to_run(code), code.hash(), address);
     }
 
     /// Executes the entry function of the module determined by the current execution state.

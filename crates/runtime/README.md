@@ -100,10 +100,10 @@ compatible. See [root execution sessions](../../docs/11-root-execution-sessions.
 
 ## Verified code
 
-`VerifiedCode::new(raw, expected_hash)` checks the exact raw Keccak identity and bounded rWasm
-encoding; `from_raw` computes that identity when building a witness catalogue. Handles retain
-immutable raw bytes and the decoded module. They do not establish Wasm admission or grant system
-runtime/address privileges. Existing chain admission and journal routing remain required.
+`VerifiedCode::new(raw, expected_hash)` checks the size and the exact raw Keccak identity;
+`from_raw` computes that identity when building a witness catalogue. Handles retain immutable raw
+bytes and decode them once, within a bound, when `module` is first asked for. They do not establish
+that the bytes decode, nor Wasm admission, nor grant system runtime/address privileges. Existing chain admission and journal routing remain required.
 
 `RuntimeExecutor::execute_verified` and `warmup_verified` have default implementations forwarding
 to the existing API. Executors can override them to avoid re-serializing or authenticating code.
