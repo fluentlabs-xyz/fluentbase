@@ -6,12 +6,13 @@ use crate::{
 use alloc::borrow::Cow;
 use fluentbase_types::{
     byteorder::{ByteOrder, LittleEndian},
-    BytecodeOrHash, ExitCode, SyscallInvocationParams, B256, CALL_STACK_LIMIT,
+    Address, BytecodeOrHash, ExitCode, SyscallInvocationParams, B256, CALL_STACK_LIMIT,
 };
-use rwasm::{StoreTr, TrapCode, Value};
+use rwasm::{v2::Module, StoreTr, TrapCode, Value};
 use std::{
     cmp::min,
     fmt::{Debug, Display, Formatter},
+    sync::Arc,
 };
 
 #[derive(Clone)]
@@ -115,6 +116,38 @@ pub fn syscall_exec_impl<I: Into<BytecodeOrHash>>(
     fuel_limit: u64,
     state: u32,
 ) -> (u64, i64, i32) {
+    execute_nested(ctx, || code_hash.into(), input, fuel_limit, state)
+}
+
+/// [`syscall_exec_impl`] for a code of the state whose module may not be decoded yet: `module`
+/// gives it. A runtime that needs the hash alone need not call it.
+///
+/// DANGER: `module` must not fail with a value. Code that a node cannot decode has no result in
+/// the chain, so it ends the run.
+pub fn syscall_exec_code(
+    ctx: &mut RuntimeContext,
+    hash: B256,
+    address: Address,
+    module: impl FnOnce() -> Arc<Module>,
+    input: Cow<'_, [u8]>,
+    fuel_limit: u64,
+    state: u32,
+) -> (u64, i64, i32) {
+    let code = || BytecodeOrHash::Bytecode {
+        address,
+        bytecode: module(),
+        hash,
+    };
+    execute_nested(ctx, code, input, fuel_limit, state)
+}
+
+fn execute_nested(
+    ctx: &mut RuntimeContext,
+    code: impl FnOnce() -> BytecodeOrHash,
+    input: Cow<'_, [u8]>,
+    fuel_limit: u64,
+    state: u32,
+) -> (u64, i64, i32) {
     // check call depth overflow
     if ctx.call_depth >= CALL_STACK_LIMIT {
         return (fuel_limit, 0, ExitCode::CallDepthOverflow.into_i32());
@@ -126,7 +159,66 @@ pub fn syscall_exec_impl<I: Into<BytecodeOrHash>>(
         .with_state(state)
         .with_call_depth(ctx.call_depth + 1);
 
-    let result = default_runtime_executor().execute(code_hash.into(), ctx2);
+    let result = default_runtime_executor().execute(code(), ctx2);
     ctx.execution_result.return_data = result.output;
     (result.fuel_consumed, result.fuel_refunded, result.exit_code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::test_contract_module;
+    use fluentbase_types::STATE_MAIN;
+
+    #[test]
+    fn both_entries_give_the_same_result() {
+        let module = test_contract_module(
+            r#"(module
+                (import "fluentbase_v1preview" "_write" (func $write (param i32 i32)))
+                (memory (export "memory") 1)
+                (data (i32.const 0) "answer")
+                (func (export "main") i32.const 0 i32.const 6 call $write))"#,
+        );
+        let hash = B256::with_last_byte(0x41);
+        let address = Address::repeat_byte(0x22);
+
+        for (depth, fuel) in [(0, 100_000), (0, 1), (CALL_STACK_LIMIT, 100_000)] {
+            let new_context = || RuntimeContext::default().with_call_depth(depth);
+            let mut given = new_context();
+            let code = BytecodeOrHash::Bytecode {
+                address,
+                bytecode: module.clone(),
+                hash,
+            };
+            let expected = syscall_exec_impl(&mut given, code, Cow::default(), fuel, STATE_MAIN);
+
+            let mut on_demand = new_context();
+            let mut asked = 0;
+            let get = || {
+                asked += 1;
+                module.clone()
+            };
+            let result = syscall_exec_code(
+                &mut on_demand,
+                hash,
+                address,
+                get,
+                Cow::default(),
+                fuel,
+                STATE_MAIN,
+            );
+            assert_eq!(result, expected);
+            let output = &given.execution_result.return_data;
+            assert_eq!(&on_demand.execution_result.return_data, output);
+            assert_eq!(asked, usize::from(depth < CALL_STACK_LIMIT));
+            match (depth, fuel) {
+                (0, 100_000) => {
+                    assert_eq!(&output[..], b"answer");
+                    assert_eq!(result.2, 0);
+                }
+                (0, _) => assert_eq!(result.2, ExitCode::OutOfFuel.into_i32()),
+                _ => assert_eq!(result.2, ExitCode::CallDepthOverflow.into_i32()),
+            }
+        }
+    }
 }

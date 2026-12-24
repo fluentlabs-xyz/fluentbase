@@ -29,6 +29,7 @@ use rwasm::TrapCode;
 use std::{fmt, vec, vec::Vec};
 
 mod code_copy;
+mod undecoded_code;
 
 /// Test-only memory reader that serves bytes from an in-memory buffer.
 pub(crate) struct ForwardInputMemoryReader(Bytes);

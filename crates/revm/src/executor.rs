@@ -10,7 +10,7 @@ use alloy_primitives::{Address, Log, LogData};
 use fluentbase_evm::types::{exit_code_from_instruction_result, instruction_result_from_exit_code};
 use fluentbase_runtime::{
     default_runtime_executor,
-    syscall_handler::{syscall_exec_impl, syscall_resume_impl},
+    syscall_handler::{syscall_exec_code, syscall_resume_impl},
     RuntimeContext, RuntimeExecutor,
 };
 use fluentbase_sdk::{
@@ -19,9 +19,9 @@ use fluentbase_sdk::{
         JournalLog, RuntimeExecutionOutcomeV1, RuntimeInterruptionOutcomeV1, RuntimeNewFrameInputV1,
     },
     universal_token::erc20_compute_storage_keys,
-    BlockContextV1, BytecodeOrHash, Bytes, ContractContextV1, ExitCode, SharedContextInput,
-    SharedContextInputV1, SyscallInvocationParams, TxContextV1, FUEL_DENOM_RATE,
-    PRECOMPILE_EIP2935, PRECOMPILE_UNIVERSAL_TOKEN_RUNTIME, STATE_DEPLOY, STATE_MAIN, U256,
+    BlockContextV1, Bytes, ContractContextV1, ExitCode, SharedContextInput, SharedContextInputV1,
+    SyscallInvocationParams, TxContextV1, FUEL_DENOM_RATE, PRECOMPILE_EIP2935,
+    PRECOMPILE_UNIVERSAL_TOKEN_RUNTIME, STATE_DEPLOY, STATE_MAIN, U256,
 };
 use revm::{
     bytecode::{opcode, ownable_account::OwnableAccountBytecode, Bytecode},
@@ -196,7 +196,7 @@ pub(crate) fn run_rwasm_loop<CTX: ContextTr, INSP: Inspector<CTX>>(
 /// This function:
 /// - Builds the runtime "shared context" payload (block/tx/contract).
 /// - Optionally packs extra state (storage/balances) for system runtime contracts.
-/// - Executes rWasm via `syscall_exec_impl`.
+/// - Executes rWasm via `syscall_exec_code`.
 /// - Denominates fuel to EVM gas and charges gas/refund.
 /// - Routes the exit code into either a normal halt or a syscall interruption trampoline.
 fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
@@ -421,11 +421,12 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
         }
     };
 
-    // Pass bytecode by value + hash to the runtime executor.
-    let bytecode_hash = BytecodeOrHash::Bytecode {
-        address: interpreter.input.account_owner.unwrap_or(bytecode_address),
-        bytecode: rwasm_bytecode.module.clone(),
-        hash: interpreter.bytecode.hash().unwrap(),
+    let code_hash = interpreter.bytecode.hash().unwrap();
+    // DANGER: no error may come out of this. On a code that does not decode a node stops, so a
+    // frame that ends with one would be a result that the chain does not have.
+    let module = || match rwasm_bytecode.module() {
+        Ok(module) => module.clone(),
+        Err(error) => panic!("code {code_hash}: {error}"),
     };
 
     // Fuel is denominated later into EVM gas.
@@ -434,9 +435,11 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
 
     // Execute rwasm entrypoint for this frame.
     let mut runtime_context = RuntimeContext::default();
-    let (fuel_consumed, fuel_refunded, exit_code) = syscall_exec_impl(
+    let (fuel_consumed, fuel_refunded, exit_code) = syscall_exec_code(
         &mut runtime_context,
-        bytecode_hash,
+        code_hash,
+        interpreter.input.account_owner.unwrap_or(bytecode_address),
+        module,
         Cow::Owned(contract_input),
         fuel_limit,
         if is_create { STATE_DEPLOY } else { STATE_MAIN },

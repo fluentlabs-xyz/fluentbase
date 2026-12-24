@@ -207,7 +207,7 @@ impl EvmTestingContext {
             _ => unreachable!(),
         };
         default_runtime_executor().warmup(
-            rwasm_bytecode.module.clone(),
+            rwasm_bytecode.module().unwrap().clone(),
             bytecode.hash_slow(),
             address,
         );
