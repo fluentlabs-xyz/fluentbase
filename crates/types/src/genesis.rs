@@ -159,7 +159,9 @@ pub const EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES: &[Address] = &[
 /// - some addresses may exist but be disabled until a fork activates them
 /// - some addresses may be routed via different execution strategies
 pub fn is_execute_using_system_runtime(address: &Address) -> bool {
-    EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES.contains(address)
+    const TAILS: [u32; EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES.len()] =
+        distinct_tails(EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES);
+    contains(EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES, &TAILS, address)
 }
 
 /// Addresses whose execution is metered by the engine.
@@ -177,7 +179,47 @@ pub const ENGINE_METERED_PRECOMPILES: &[Address] = &[
 
 /// Returns `true` if the contract at `address` should be charged fuel by the runtime.
 pub fn is_engine_metered_precompile(address: &Address) -> bool {
-    ENGINE_METERED_PRECOMPILES.contains(address)
+    const TAILS: [u32; ENGINE_METERED_PRECOMPILES.len()] =
+        distinct_tails(ENGINE_METERED_PRECOMPILES);
+    contains(ENGINE_METERED_PRECOMPILES, &TAILS, address)
+}
+
+/// The last three bytes of an address. Two are not enough to tell the runtimes apart: `0x01` and
+/// `0x520001` share them.
+const fn tail(address: &Address) -> u32 {
+    let bytes = &address.0 .0;
+    u32::from_be_bytes([0, bytes[17], bytes[18], bytes[19]])
+}
+
+/// The tail of each address. It does not compile when two of them are the same, since [`contains`]
+/// would then never find the second.
+const fn distinct_tails<const N: usize>(addresses: &[Address]) -> [u32; N] {
+    let mut tails = [0; N];
+    let mut i = 0;
+    while i < N {
+        tails[i] = tail(&addresses[i]);
+        let mut j = 0;
+        while j < i {
+            assert!(
+                tails[j] != tails[i],
+                "two addresses end with the same bytes"
+            );
+            j += 1;
+        }
+        i += 1;
+    }
+    tails
+}
+
+/// `addresses.contains(address)`, but with one comparison of whole addresses at most: in a proof
+/// each of them is a call of `memcmp`.
+///
+/// DANGER: the tail only says which address to compare with. An answer from the tail alone would
+/// give an account that anybody can create the way of execution and the gas of a system runtime.
+fn contains<const N: usize>(addresses: &[Address], tails: &[u32; N], address: &Address) -> bool {
+    let tail = tail(address);
+    let place = tails.iter().position(|candidate| *candidate == tail);
+    place.is_some_and(|place| addresses[place] == *address)
 }
 
 /// Resolves and returns the account owner `Address` based on the provided input byte slice.
@@ -258,4 +300,31 @@ pub fn is_delegated_runtime_address(address: &Address) -> bool {
     address == &PRECOMPILE_EVM_RUNTIME
         || address == &PRECOMPILE_UNIVERSAL_TOKEN_RUNTIME
         || address == &PRECOMPILE_WASM_RUNTIME
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn system_runtimes_are_told_from_their_neighbours() {
+        type Lookup = fn(&Address) -> bool;
+        let lookups: [(&[Address], Lookup); 2] = [
+            (
+                EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES,
+                is_execute_using_system_runtime,
+            ),
+            (ENGINE_METERED_PRECOMPILES, is_engine_metered_precompile),
+        ];
+        for (list, lookup) in lookups {
+            for address in EXECUTE_USING_SYSTEM_RUNTIME_ADDRESSES {
+                assert_eq!(lookup(address), list.contains(address), "{address}");
+                for (place, change) in (0..20).flat_map(|i| (1..=255).map(move |x| (i, x))) {
+                    let mut other = *address;
+                    other[place] ^= change;
+                    assert_eq!(lookup(&other), list.contains(&other), "{other}");
+                }
+            }
+        }
+    }
 }
