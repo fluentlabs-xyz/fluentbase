@@ -3,7 +3,7 @@ use fluentbase_types::{bincode, keccak256, Bytes, B256, RWASM_MAX_CODE_SIZE};
 use rwasm::{RwasmModule, RwasmModuleInner};
 use std::{
     cell::RefCell,
-    collections::BTreeMap,
+    collections::{btree_map::Entry, BTreeMap},
     sync::{Arc, OnceLock},
 };
 
@@ -18,7 +18,6 @@ pub struct VerifiedCode {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifiedCodeError {
-    TooLarge,
     HashMismatch,
     MalformedCode,
 }
@@ -36,21 +35,20 @@ impl VerifiedCode {
     /// DANGER: what a handle states is that these bytes have this hash, and an executor may run a
     /// code by the hash alone. No handle may exist whose hash was not taken from its bytes.
     pub fn new(raw: Bytes, expected: B256) -> Result<Self, VerifiedCodeError> {
-        let code = Self::from_raw(raw)?;
+        let code = Self::from_raw(raw);
         if code.hash != expected {
             return Err(VerifiedCodeError::HashMismatch);
         }
         Ok(code)
     }
-    pub fn from_raw(raw: Bytes) -> Result<Self, VerifiedCodeError> {
-        if raw.len() > RWASM_MAX_CODE_SIZE {
-            return Err(VerifiedCodeError::TooLarge);
-        }
-        Ok(Self {
+    /// The handle of `raw`, whatever its length: the chain leaves a system runtime free of the
+    /// limit that it has for a contract.
+    pub fn from_raw(raw: Bytes) -> Self {
+        Self {
             hash: keccak256(&raw),
             raw,
             module: Arc::default(),
-        })
+        }
     }
     pub fn raw(&self) -> &Bytes {
         &self.raw
@@ -85,29 +83,75 @@ struct Catalogue {
     // Identity of immutable shared Bytes allocations, never serialized or used for consensus.
     // A miss falls back to hashing the actual bytes. No unverified hash can enter this index.
     allocations: BTreeMap<(usize, usize), B256>,
+    /// The lengths of codes, also of those that are here no more.
+    lengths: BTreeMap<B256, usize>,
 }
-thread_local! { static CODES: RefCell<Option<Arc<Catalogue>>> = const { RefCell::new(None) }; }
+fn allocation(raw: &[u8]) -> (usize, usize) {
+    (raw.as_ptr() as usize, raw.len())
+}
+impl Catalogue {
+    fn add(&mut self, code: &VerifiedCode) {
+        // A second handle of the same code is left out whole: its allocation may end before the
+        // scope does, and another code may then lie at its address.
+        if let Entry::Vacant(entry) = self.hashes.entry(code.hash) {
+            self.allocations.insert(allocation(&code.raw), code.hash);
+            entry.insert(code.clone());
+        }
+    }
+    fn forget(&mut self, hash: B256) {
+        if let Some(code) = self.hashes.remove(&hash) {
+            self.allocations.remove(&allocation(&code.raw));
+        }
+    }
+}
+thread_local! { static CODES: RefCell<Option<Catalogue>> = const { RefCell::new(None) }; }
 /// Install authenticated code for one root execution. Nested scopes and unwind restore the
 /// previous catalogue. Address-to-code routing must continue to consult current journal state.
+///
+/// While `run` is on, [`add_verified_code`] and [`forget_verified_code`] change the catalogue.
 pub fn with_verified_codes<T>(codes: &[VerifiedCode], run: impl FnOnce() -> T) -> T {
     let mut catalogue = Catalogue::default();
-    for code in codes {
-        catalogue
-            .allocations
-            .insert((code.raw.as_ptr() as usize, code.raw.len()), code.hash);
-        catalogue
-            .hashes
-            .entry(code.hash)
-            .or_insert_with(|| code.clone());
-    }
-    struct Restore(Option<Arc<Catalogue>>);
+    codes.iter().for_each(|code| catalogue.add(code));
+    struct Restore(Option<Catalogue>);
     impl Drop for Restore {
         fn drop(&mut self) {
             CODES.with(|codes| *codes.borrow_mut() = self.0.take());
         }
     }
-    let _restore = Restore(CODES.with(|codes| codes.borrow_mut().replace(Arc::new(catalogue))));
+    let _restore = Restore(CODES.with(|codes| codes.borrow_mut().replace(catalogue)));
     run()
+}
+/// Outside of a scope there is no catalogue, and nothing happens.
+fn change(change: impl FnOnce(&mut Catalogue)) {
+    CODES.with(|codes| {
+        if let Some(codes) = codes.borrow_mut().as_mut() {
+            change(codes);
+        }
+    });
+}
+/// Adds `code` to the catalogue of the innermost scope.
+pub fn add_verified_code(code: &VerifiedCode) {
+    change(|codes| codes.add(code));
+}
+/// Takes the code of `hash` out of the catalogue of the innermost scope, which holds no clone of it
+/// or of its module any more. Its length stays known.
+pub fn forget_verified_code(hash: B256) {
+    change(|codes| codes.forget(hash));
+}
+/// Remembers for the innermost scope how long the code of `hash` is.
+///
+/// DANGER: nothing holds this against the code. The caller has taken the hash of bytes of this
+/// length, or has the claim held by another before the result of the run counts for anything.
+pub fn remember_code_length(hash: B256, length: usize) {
+    change(|codes| {
+        codes.lengths.insert(hash, length);
+    });
+}
+/// The length of the code of `hash`, if the scope has met it, without the code.
+///
+/// None says nothing of the code: whoever needs the length then loads the code.
+pub fn code_length(hash: B256) -> Option<usize> {
+    CODES.with(|codes| codes.borrow().as_ref()?.lengths.get(&hash).copied())
 }
 pub fn verified_code(hash: B256) -> Option<VerifiedCode> {
     CODES.with(|codes| codes.borrow().as_ref()?.hashes.get(&hash).cloned())
@@ -119,7 +163,7 @@ pub fn verified_code_for_raw(raw: &[u8]) -> Option<VerifiedCode> {
     CODES.with(|codes| {
         let codes = codes.borrow();
         let codes = codes.as_ref()?;
-        let hash = codes.allocations.get(&(raw.as_ptr() as usize, raw.len()))?;
+        let hash = codes.allocations.get(&allocation(raw))?;
         codes.hashes.get(hash).cloned()
     })
 }
@@ -137,7 +181,7 @@ mod tests {
             &wasm,
         )
         .unwrap();
-        let code = VerifiedCode::from_raw(module.serialize().into()).unwrap();
+        let code = VerifiedCode::from_raw(module.serialize().into());
         let context = RuntimeContext::default()
             .with_call_depth(1)
             .with_state(STATE_MAIN)
@@ -173,7 +217,7 @@ mod tests {
     fn code_is_decoded_once_for_all_its_clones_and_as_a_node_does() {
         let module = RwasmModule::empty();
         let raw = module.serialize();
-        let code = VerifiedCode::from_raw(raw.clone().into()).unwrap();
+        let code = VerifiedCode::from_raw(raw.clone().into());
         assert!(
             code.module.get().is_none(),
             "decoded before it was asked for"
@@ -191,7 +235,7 @@ mod tests {
         let mut hostile = raw.clone();
         hostile[3..11].copy_from_slice(&u64::MAX.to_le_bytes());
         for bytes in [b"bad".to_vec(), raw[..raw.len() - 1].to_vec(), hostile] {
-            let code = VerifiedCode::from_raw(bytes.into()).unwrap();
+            let code = VerifiedCode::from_raw(bytes.into());
             assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
             assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
         }
@@ -214,7 +258,7 @@ mod tests {
                 });
             },
         ];
-        let code = VerifiedCode::from_raw(Bytes::from_static(b"bad")).unwrap();
+        let code = VerifiedCode::from_raw(Bytes::from_static(b"bad"));
         for run in runs {
             let end = std::panic::catch_unwind(|| run(&code)).expect_err("a result");
             assert_eq!(
@@ -229,7 +273,7 @@ mod tests {
     #[test]
     fn exact_identity_and_scopes() {
         let raw: Bytes = RwasmModule::empty().serialize().into();
-        let code = VerifiedCode::from_raw(raw.clone()).unwrap();
+        let code = VerifiedCode::from_raw(raw.clone());
         assert_eq!(code.hash(), keccak256(&raw));
         assert_eq!(
             VerifiedCode::new(raw.clone(), B256::ZERO).unwrap_err(),
@@ -247,5 +291,57 @@ mod tests {
             assert!(verified_code(code.hash()).is_some());
         });
         assert!(verified_code(code.hash()).is_none());
+    }
+    #[test]
+    fn codes_come_and_go_within_their_scope() {
+        let raw: Bytes = RwasmModule::empty().serialize().into();
+        let code = VerifiedCode::from_raw(raw.clone());
+        add_verified_code(&code);
+        remember_code_length(code.hash(), raw.len());
+        assert!(verified_code(code.hash()).is_none(), "outside of a scope");
+        assert_eq!(code_length(code.hash()), None, "outside of a scope");
+
+        let of_the_scope = || (verified_code(code.hash()), verified_code_for_raw(&raw));
+        with_verified_codes(&[], || {
+            add_verified_code(&code);
+            remember_code_length(code.hash(), raw.len());
+            assert!(matches!(of_the_scope(), (Some(_), Some(_))));
+            with_verified_codes(&[], || {
+                assert!(matches!(of_the_scope(), (None, None)));
+                assert_eq!(code_length(code.hash()), None);
+            });
+            forget_verified_code(code.hash());
+            assert!(matches!(of_the_scope(), (None, None)));
+            assert_eq!(code_length(code.hash()), Some(raw.len()));
+            assert_eq!(
+                Arc::strong_count(&code.module),
+                1,
+                "the catalogue kept a handle"
+            );
+            forget_verified_code(code.hash());
+            add_verified_code(&code);
+            assert!(matches!(of_the_scope(), (Some(_), Some(_))));
+        });
+        assert_eq!(code_length(code.hash()), None);
+    }
+    /// Another code may come to lie where a handle that the catalogue does not hold has been.
+    #[test]
+    fn a_second_handle_of_a_code_leaves_nothing_in_the_catalogue() {
+        let raw = RwasmModule::empty().serialize();
+        let first = VerifiedCode::from_raw(raw.clone().into());
+        with_verified_codes(core::slice::from_ref(&first), || {
+            let second: Bytes = raw.into();
+            add_verified_code(&VerifiedCode::from_raw(second.clone()));
+            assert!(verified_code_for_raw(&second).is_none());
+            assert!(verified_code_for_raw(first.raw()).is_some());
+        });
+    }
+    #[test]
+    fn a_code_of_any_length_has_a_handle() {
+        let mut raw = RwasmModule::empty().serialize();
+        raw.resize(RWASM_MAX_CODE_SIZE + 1, 0);
+        let hash = keccak256(&raw);
+        let code = VerifiedCode::new(raw.into(), hash).unwrap();
+        assert_eq!(code.module(), Ok(&RwasmModule::empty()));
     }
 }

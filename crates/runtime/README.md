@@ -100,7 +100,7 @@ compatible. See [root execution sessions](../../docs/11-root-execution-sessions.
 
 ## Verified code
 
-`VerifiedCode::new(raw, expected_hash)` checks the size and the exact raw Keccak identity;
+`VerifiedCode::new(raw, expected_hash)` checks the exact raw Keccak identity, whatever the length;
 `from_raw` computes that identity when building a witness catalogue. Handles retain immutable raw
 bytes and decode them once, within a bound, when `module` is first asked for. They do not establish
 that the bytes decode, nor Wasm admission, nor grant system runtime/address privileges. Existing chain admission and journal routing remain required.
@@ -111,3 +111,7 @@ to the existing API. Executors can override them to avoid re-serializing or auth
 return or unwind. Legacy thread-local calls reuse its handles. `verified_code_for_raw` reuses a
 hash only for the identical immutable allocation owned by the active catalogue; other bytes must
 be hashed normally. Allocation addresses are cache keys only and never enter consensus state.
+
+While the scope runs, `add_verified_code` and `forget_verified_code` let its owner hold codes for a
+part of the run only. `remember_code_length` keeps the length of a code that was hashed in the run
+also after the code is forgotten, and `code_length` gives it to whoever needs no more than that.
