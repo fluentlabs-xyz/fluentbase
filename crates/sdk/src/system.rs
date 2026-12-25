@@ -338,3 +338,87 @@ impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
         Ok(())
     }
 }
+
+/// The carrier for a runtime that is compiled into the program which executes the block: what `new`
+/// and `finalize` do, with structures in place of encoded bytes and without a collection.
+impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
+    /// Starts a frame.
+    pub fn start(
+        native_sdk: API,
+        metadata: Bytes,
+        input: Bytes,
+        context: crate::SharedContextInputV1,
+    ) -> Self {
+        Self {
+            native_sdk,
+            state: RecoverableState::start(metadata, input, context),
+            interruption: None,
+            metadata: None,
+        }
+    }
+
+    /// Goes on with the frame that waited last.
+    pub fn resume(native_sdk: API, outcome: RuntimeInterruptionOutcomeV1) -> Self {
+        let mut state = RecoverableState::recover();
+        state.intermediary_input = None;
+        state.interruption_outcome = Some(outcome);
+        Self {
+            native_sdk,
+            state,
+            interruption: None,
+            metadata: None,
+        }
+    }
+
+    /// Ends the run of the runtime: with the frame's outcome, or with its request, whose `input` is
+    /// then a range of the bytes beside it. The frame of a request waits.
+    #[allow(clippy::type_complexity)]
+    pub fn end(
+        self,
+        result: Result<(), ExitCode>,
+    ) -> (
+        API,
+        Result<RuntimeExecutionOutcomeV1, (SyscallInvocationParams, Bytes)>,
+    ) {
+        let exit_code = result.err().unwrap_or(ExitCode::Ok);
+        let SystemContextImpl {
+            native_sdk,
+            state,
+            interruption,
+            metadata,
+        } = self;
+        if exit_code == ExitCode::InterruptionCalled {
+            let mut params = interruption
+                .and_then(|encoded| SyscallInvocationParams::decode(&encoded))
+                .expect("a run that ends with a request has made one");
+            let bytes = state
+                .intermediary_input
+                .clone()
+                .expect("a request keeps its bytes");
+            // The request names its bytes by their address, which means nothing to the caller.
+            let base = bytes.as_ptr() as usize;
+            params.input = params
+                .input
+                .start
+                .checked_sub(base)
+                .zip(params.input.end.checked_sub(base))
+                .filter(|(start, end)| start <= end && *end <= bytes.len())
+                .map(|(start, end)| start..end)
+                .expect("a request names the bytes it keeps");
+            state.remember();
+            (native_sdk, Err((params, bytes)))
+        } else {
+            let (storage, logs, touched_storage_slots) = state.storage.into_diff();
+            let outcome = RuntimeExecutionOutcomeV1 {
+                exit_code,
+                output: state.output.into(),
+                storage: Some(storage),
+                logs,
+                new_metadata: metadata,
+                touched_storage_slots: Some(touched_storage_slots),
+                transfers: state.transfers,
+            };
+            (native_sdk, Ok(outcome))
+        }
+    }
+}

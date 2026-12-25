@@ -79,3 +79,20 @@ pub(super) fn next_unique_key() -> u32 {
     // Safety: 1k TPS gives ~50 days of key rotation that seems safe enough, especially since we reset state every transaction
     NEXT_STATE_KEY.fetch_add(1, Ordering::Relaxed)
 }
+
+impl RecoverableState {
+    /// As `new`, for a frame whose context is at hand as a structure and that brings no storage.
+    pub(super) fn start(metadata: Bytes, input: Bytes, context: SharedContextInputV1) -> Self {
+        Self {
+            storage: JournalStorage::new(Default::default()),
+            contract_metadata: metadata,
+            input,
+            context,
+            output: vec![],
+            interruption_outcome: None,
+            unique_key: next_unique_key(),
+            intermediary_input: None,
+            transfers: None,
+        }
+    }
+}

@@ -6,6 +6,7 @@ extern crate core;
 #[cfg(test)]
 use wat as _;
 
+pub mod built_in;
 mod context;
 #[cfg(feature = "std")]
 mod context_wrapper;
