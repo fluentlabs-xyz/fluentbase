@@ -71,7 +71,8 @@ impl<Context> BuiltInRuntime<Context> for Never {
     }
 }
 
-/// The built-in runtime that executes frames of the system runtime at `address`.
-pub fn built_in(_address: &Address) -> Option<Never> {
+/// The built-in runtime that executes frames of the system runtime at `address` whose code has this
+/// hash. A frame is asked for at its start and again at each answer, with the same two.
+pub fn built_in(_address: &Address, _code_hash: B256) -> Option<Never> {
     None
 }
