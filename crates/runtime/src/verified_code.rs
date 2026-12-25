@@ -1,5 +1,5 @@
 //! Immutable code identity for already-admitted rWasm. Encoding checks are not Wasm admission.
-use fluentbase_types::{bincode, keccak256, Bytes, B256, RWASM_MAX_CODE_SIZE};
+use fluentbase_types::{bincode, keccak256, Address, Bytes, B256, RWASM_MAX_CODE_SIZE};
 use rwasm::{RwasmModule, RwasmModuleInner};
 use std::{
     cell::RefCell,
@@ -77,14 +77,31 @@ impl VerifiedCode {
         self.hash
     }
 }
+/// What the first bytes of a code say that it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeKind {
+    Wasm,
+    /// The account of a contract that this system runtime runs: an EVM contract, a token.
+    Owned(Address),
+    /// The account runs the code of this address.
+    Delegation(Address),
+    /// EVM code that no runtime owns.
+    Legacy,
+}
+/// What can be said of a code without the code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownCode {
+    pub length: usize,
+    pub kind: CodeKind,
+}
 #[derive(Default)]
 struct Catalogue {
     hashes: BTreeMap<B256, VerifiedCode>,
     // Identity of immutable shared Bytes allocations, never serialized or used for consensus.
     // A miss falls back to hashing the actual bytes. No unverified hash can enter this index.
     allocations: BTreeMap<(usize, usize), B256>,
-    /// The lengths of codes, also of those that are here no more.
-    lengths: BTreeMap<B256, usize>,
+    /// What is known of codes, also of those that are here no more.
+    known: BTreeMap<B256, KnownCode>,
 }
 fn allocation(raw: &[u8]) -> (usize, usize) {
     (raw.as_ptr() as usize, raw.len())
@@ -134,24 +151,24 @@ pub fn add_verified_code(code: &VerifiedCode) {
     change(|codes| codes.add(code));
 }
 /// Takes the code of `hash` out of the catalogue of the innermost scope, which holds no clone of it
-/// or of its module any more. Its length stays known.
+/// or of its module any more. What is known of it stays.
 pub fn forget_verified_code(hash: B256) {
     change(|codes| codes.forget(hash));
 }
-/// Remembers for the innermost scope how long the code of `hash` is.
+/// Remembers for the innermost scope how long the code of `hash` is and of which kind.
 ///
-/// DANGER: nothing holds this against the code. The caller has taken the hash of bytes of this
-/// length, or has the claim held by another before the result of the run counts for anything.
-pub fn remember_code_length(hash: B256, length: usize) {
+/// DANGER: nothing holds this against the code. The caller has taken the hash of the bytes that say
+/// so, or has the claim held by another before the result of the run counts for anything.
+pub fn remember_code(hash: B256, code: KnownCode) {
     change(|codes| {
-        codes.lengths.insert(hash, length);
+        codes.known.insert(hash, code);
     });
 }
-/// The length of the code of `hash`, if the scope has met it, without the code.
+/// The length and the kind of the code of `hash`, if the scope has met it, without the code.
 ///
-/// None says nothing of the code: whoever needs the length then loads the code.
-pub fn code_length(hash: B256) -> Option<usize> {
-    CODES.with(|codes| codes.borrow().as_ref()?.lengths.get(&hash).copied())
+/// None says nothing of the code: whoever needs them then loads the code.
+pub fn known_code(hash: B256) -> Option<KnownCode> {
+    CODES.with(|codes| codes.borrow().as_ref()?.known.get(&hash).copied())
 }
 pub fn verified_code(hash: B256) -> Option<VerifiedCode> {
     CODES.with(|codes| codes.borrow().as_ref()?.hashes.get(&hash).cloned())
@@ -296,23 +313,27 @@ mod tests {
     fn codes_come_and_go_within_their_scope() {
         let raw: Bytes = RwasmModule::empty().serialize().into();
         let code = VerifiedCode::from_raw(raw.clone());
+        let known = KnownCode {
+            length: raw.len(),
+            kind: CodeKind::Wasm,
+        };
         add_verified_code(&code);
-        remember_code_length(code.hash(), raw.len());
+        remember_code(code.hash(), known);
         assert!(verified_code(code.hash()).is_none(), "outside of a scope");
-        assert_eq!(code_length(code.hash()), None, "outside of a scope");
+        assert_eq!(known_code(code.hash()), None, "outside of a scope");
 
         let of_the_scope = || (verified_code(code.hash()), verified_code_for_raw(&raw));
         with_verified_codes(&[], || {
             add_verified_code(&code);
-            remember_code_length(code.hash(), raw.len());
+            remember_code(code.hash(), known);
             assert!(matches!(of_the_scope(), (Some(_), Some(_))));
             with_verified_codes(&[], || {
                 assert!(matches!(of_the_scope(), (None, None)));
-                assert_eq!(code_length(code.hash()), None);
+                assert_eq!(known_code(code.hash()), None);
             });
             forget_verified_code(code.hash());
             assert!(matches!(of_the_scope(), (None, None)));
-            assert_eq!(code_length(code.hash()), Some(raw.len()));
+            assert_eq!(known_code(code.hash()), Some(known));
             assert_eq!(
                 Arc::strong_count(&code.module),
                 1,
@@ -322,7 +343,7 @@ mod tests {
             add_verified_code(&code);
             assert!(matches!(of_the_scope(), (Some(_), Some(_))));
         });
-        assert_eq!(code_length(code.hash()), None);
+        assert_eq!(known_code(code.hash()), None);
     }
     /// Another code may come to lie where a handle that the catalogue does not hold has been.
     #[test]
