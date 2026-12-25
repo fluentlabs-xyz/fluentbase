@@ -7,6 +7,7 @@ extern crate alloc as std;
 
 mod api;
 mod bridge;
+mod built_in;
 mod eip2935;
 mod evm;
 mod executor;

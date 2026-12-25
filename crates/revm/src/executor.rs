@@ -1,14 +1,16 @@
 use crate::{
     api::RwasmFrame,
+    built_in::process_built_in_run,
     eip2935::eip2935_compute_storage_keys,
     inspector::inspect_syscall,
     stored_module::module_to_store,
-    syscall::{execute_rwasm_interruption, DefaultRuntimeExecutorMemoryReader},
+    syscall::{execute_rwasm_interruption, DefaultRuntimeExecutorMemoryReader, MemoryReaderTr},
     ExecutionResult, NextAction,
 };
 use alloy_primitives::{Address, Log, LogData};
 use fluentbase_evm::types::{exit_code_from_instruction_result, instruction_result_from_exit_code};
 use fluentbase_runtime::{
+    built_in::{built_in, Answer, BuiltInRuntime, Frame},
     default_runtime_executor,
     syscall_handler::{syscall_exec_code, syscall_resume_impl},
     RuntimeContext, RuntimeExecutor,
@@ -235,7 +237,7 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
         interpreter.bytecode = ExtBytecode::new_with_hash(bytecode, account.code_hash);
     }
 
-    // Encode the shared context (block/tx/contract) that the runtime expects.
+    // The shared context (block/tx/contract) that the runtime expects.
     //
     // The active hardfork is deliberately absent: delegated runtimes pin their own spec and are
     // versioned by contract upgrade instead of fork activation (see the `fluentbase_evm::evm`
@@ -243,7 +245,7 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
     //
     // EIP-4844 blob fields are absent for a different reason: Fluent does not support blob
     // transactions at all, so there is no value to carry (see `SharedContextInputV1::tx`).
-    let context_input = SharedContextInput::V1(SharedContextInputV1 {
+    let context_input = SharedContextInputV1 {
         block: BlockContextV1 {
             chain_id: ctx.cfg().chain_id(),
             coinbase: ctx.block().beneficiary(),
@@ -272,11 +274,7 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
             value: interpreter.input.call_value,
             gas_limit: interpreter.gas.remaining(),
         },
-    });
-    let mut contract_input = context_input
-        .encode()
-        .expect("revm: unable to encode shared context input")
-        .to_vec();
+    };
 
     // Extract call data / initcode input bytes.
     let input = interpreter.input.input.bytes(ctx);
@@ -297,9 +295,30 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
         ));
     }
 
+    let effective_bytecode_address = interpreter.input.effective_bytecode_address();
+
+    // DANGER: ask this only after the refusal above. Called directly, a built-in runtime would see
+    // no code and succeed, where the chain halts the frame.
+    let code_hash = interpreter.bytecode.hash();
+    let built_in = |hash| Some((hash, built_in(&effective_bytecode_address, hash)?));
+    if let Some((code_hash, runtime)) = code_hash.and_then(built_in) {
+        let run = runtime.start(Frame {
+            code_hash,
+            is_create,
+            metadata: ownable_account_metadata.unwrap_or_default(),
+            input,
+            context: context_input,
+        });
+        return process_built_in_run(frame, ctx, inspector, run);
+    }
+
+    let mut contract_input = SharedContextInput::V1(context_input)
+        .encode()
+        .expect("revm: unable to encode shared context input")
+        .to_vec();
+
     // System runtime contracts can request preloaded state.
     // For certain known precompiles we compute a deterministic set of storage keys.
-    let effective_bytecode_address = interpreter.input.effective_bytecode_address();
     let mut preloaded_slot_costs: Vec<(U256, u64)> = vec![];
     if is_execute_using_system_runtime(&effective_bytecode_address) {
         let block_number = ctx.block().number().as_limbs()[0];
@@ -502,10 +521,16 @@ pub(crate) fn execute_rwasm_resume<CTX: ContextTr, INSP: Inspector<CTX>>(
         ..
     } = inputs;
 
+    let effective_bytecode_address = frame.interpreter.input.effective_bytecode_address();
+    // The frame's own code, which it started with: the account may have another by now.
+    let code_hash = frame.interpreter.bytecode.hash();
+    let built_in = code_hash.and_then(|hash| built_in(&effective_bytecode_address, hash));
+
     // `result` is expected to exist if we got here; interruption plumbing guarantees it.
     // If the handler failed to fill it, halt the transaction deterministically instead of
     // panicking: with `panic = "abort"` a panic here would kill the node.
     let Some(result) = result else {
+        assert!(built_in.is_none(), "a built-in runtime waits for an answer");
         warn!(
             call_id,
             "revm: missing interruption result on resume, halting frame"
@@ -535,7 +560,20 @@ pub(crate) fn execute_rwasm_resume<CTX: ContextTr, INSP: Inspector<CTX>>(
         err => exit_code_from_instruction_result(err),
     };
 
-    let effective_bytecode_address = frame.interpreter.input.effective_bytecode_address();
+    if let Some(runtime) = built_in {
+        let answer = Answer {
+            is_create: matches!(frame.input, FrameInput::Create(..)),
+            outcome: RuntimeInterruptionOutcomeV1 {
+                halted_frame,
+                output: result.output,
+                fuel_consumed,
+                fuel_refunded,
+                exit_code,
+            },
+        };
+        let run = BuiltInRuntime::<SharedContextInputV1>::resume(&runtime, answer);
+        return process_built_in_run(frame, ctx, inspector, run);
+    }
 
     let outcome: Vec<u8> = if is_execute_using_system_runtime(&effective_bytecode_address) {
         let outcome = RuntimeInterruptionOutcomeV1 {
@@ -635,7 +673,7 @@ fn forget_suspended_runtime(exit_code: i32) {
 ///
 /// Note: this reads code from journal, so callers should be careful to keep journal ordering
 /// consistent with REVM semantics.
-fn get_ownable_account_mut<'a, CTX: ContextTr + 'a>(
+pub(crate) fn get_ownable_account_mut<'a, CTX: ContextTr + 'a>(
     frame: &'a mut RwasmFrame,
     ctx: &'a mut CTX,
 ) -> Result<Option<Arc<OwnableAccountBytecode>>, ContextError<<CTX::Db as Database>::Error>> {
@@ -662,13 +700,8 @@ fn get_ownable_account_mut<'a, CTX: ContextTr + 'a>(
     }))
 }
 
-/// Apply the decoded `RuntimeExecutionOutcomeV1` to the EVM journal:
-/// - replace `return_data` with the "user output"
-/// - commit storage writes (only if the runtime exit code is ok)
-/// - emit logs
-/// - update ownable account metadata if present
-///
-/// This is effectively the bridge from system runtime semantics back into REVM journal writes.
+/// Decode the `RuntimeExecutionOutcomeV1` in `return_data` and apply it to the EVM journal, see
+/// [`apply_runtime_execution_outcome`].
 pub(crate) fn process_runtime_execution_outcome<CTX: ContextTr>(
     target_address: &Address,
     ctx: &mut CTX,
@@ -702,6 +735,36 @@ pub(crate) fn process_runtime_execution_outcome<CTX: ContextTr>(
         return Ok(());
     };
 
+    apply_runtime_execution_outcome(
+        target_address,
+        ctx,
+        gas,
+        return_data,
+        exit_code,
+        ownable_account_bytecode,
+        preloaded_slot_costs,
+        runtime_output,
+    )
+}
+
+/// Apply the decoded `RuntimeExecutionOutcomeV1` to the EVM journal:
+/// - replace `return_data` with the "user output"
+/// - commit storage writes (only if the runtime exit code is ok)
+/// - emit logs
+/// - update ownable account metadata if present
+///
+/// This is effectively the bridge from system runtime semantics back into REVM journal writes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_runtime_execution_outcome<CTX: ContextTr>(
+    target_address: &Address,
+    ctx: &mut CTX,
+    gas: &mut Gas,
+    return_data: &mut Bytes,
+    exit_code: &mut ExitCode,
+    ownable_account_bytecode: Option<Arc<OwnableAccountBytecode>>,
+    preloaded_slot_costs: Option<&[(U256, u64)]>,
+    runtime_output: RuntimeExecutionOutcomeV1,
+) -> Result<(), ContextError<<CTX::Db as Database>::Error>> {
     let RuntimeExecutionOutcomeV1 {
         exit_code: runtime_exit_code,
         output,
@@ -933,6 +996,27 @@ pub(crate) fn process_exec_result<CTX: ContextTr, INSP: Inspector<CTX>>(
         ));
     };
 
+    interrupt(
+        frame,
+        ctx,
+        inspector,
+        call_id,
+        syscall_params,
+        preloaded_slot_costs,
+        DefaultRuntimeExecutorMemoryReader {},
+    )
+}
+
+/// Serve the request of a waiting runtime, whose bytes `mr` reads.
+pub(crate) fn interrupt<CTX: ContextTr, INSP: Inspector<CTX>>(
+    frame: &mut RwasmFrame,
+    ctx: &mut CTX,
+    inspector: Option<&mut INSP>,
+    call_id: u32,
+    syscall_params: SyscallInvocationParams,
+    preloaded_slot_costs: Option<Vec<(U256, u64)>>,
+    mr: impl MemoryReaderTr,
+) -> Result<NextAction, ContextError<<CTX::Db as Database>::Error>> {
     let gas = frame.interpreter.gas;
     let inputs = SystemInterruptionInputs {
         call_id,
@@ -945,13 +1029,7 @@ pub(crate) fn process_exec_result<CTX: ContextTr, INSP: Inspector<CTX>>(
         preloaded_slot_costs,
     };
 
-    execute_rwasm_interruption::<CTX, INSP>(
-        frame,
-        inspector,
-        ctx,
-        inputs,
-        DefaultRuntimeExecutorMemoryReader {},
-    )
+    execute_rwasm_interruption::<CTX, INSP>(frame, inspector, ctx, inputs, mr)
 }
 
 /// Convert an rWasm/runtime `ExitCode` + return bytes into a REVM `ExecutionResult`,
@@ -959,7 +1037,7 @@ pub(crate) fn process_exec_result<CTX: ContextTr, INSP: Inspector<CTX>>(
 ///
 /// Note: EVM traces don't natively model "traps" (interruptions), so we only emit events
 /// for STOP/RETURN/REVERT-compatible outcomes.
-fn process_halt<CTX: ContextTr, INSP: Inspector<CTX>>(
+pub(crate) fn process_halt<CTX: ContextTr, INSP: Inspector<CTX>>(
     frame: &mut RwasmFrame,
     ctx: &mut CTX,
     inspector: Option<&mut INSP>,
