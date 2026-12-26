@@ -506,15 +506,19 @@ fn instantiate_rwasm(
     definition: &StrategyDefinition,
     import_linker: Arc<ImportLinker>,
 ) -> Result<CompiledRuntime, TrapCode> {
-    definition
-        .create_executor(
-            import_linker,
-            RuntimeContext::default(),
-            runtime_syscall_handler,
-            None,
-            Some(N_MAX_ALLOWED_MEMORY_PAGES),
-        )
-        .map_err(|_| TrapCode::IllegalOpcode)
+    #[cfg(not(feature = "lasting-runtimes"))]
+    let create = StrategyDefinition::create_executor;
+    #[cfg(feature = "lasting-runtimes")]
+    let create = StrategyDefinition::create_lasting_executor;
+    create(
+        definition,
+        import_linker,
+        RuntimeContext::default(),
+        runtime_syscall_handler,
+        None,
+        Some(N_MAX_ALLOWED_MEMORY_PAGES),
+    )
+    .map_err(|_| TrapCode::IllegalOpcode)
 }
 
 /// Compiles the hint with Wasmtime through rWasm's process-wide module cache. The cache key

@@ -49,6 +49,10 @@ std = [
     "fluentbase-types/std",
 ]
 rwasm = []
+# Tells rWasm that the instance of a system runtime stays as long as its thread, so that its memory is
+# none of those kept for the contracts to come. For a program whose own execution is proved, and for an
+# rWasm that has `create_lasting_executor`.
+lasting-runtimes = []
 debug-print = [
     # "rwasm/debug-print",
 ]
