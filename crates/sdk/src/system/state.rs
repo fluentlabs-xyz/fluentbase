@@ -46,12 +46,12 @@ impl RecoverableState {
         }
     }
 
-    pub(super) fn remember(self) {
+    pub(super) fn remember(self: HeldState) {
         let mut recoverable_state = lock_state_context();
         recoverable_state.push(self);
     }
 
-    pub(super) fn recover() -> Self {
+    pub(super) fn recover() -> HeldState {
         let mut recoverable_state = lock_state_context();
         let Some(state) = recoverable_state.pop() else {
             unreachable!("missing cached evm state, can't resume execution")
@@ -60,8 +60,8 @@ impl RecoverableState {
     }
 }
 
-pub fn lock_state_context<'a>() -> MutexGuard<'a, Vec<RecoverableState>> {
-    static SAVED_STATE_CONTEXT: Once<Mutex<Vec<RecoverableState>>> = Once::new();
+pub fn lock_state_context<'a>() -> MutexGuard<'a, Vec<HeldState>> {
+    static SAVED_STATE_CONTEXT: Once<Mutex<Vec<HeldState>>> = Once::new();
     let cached_state =
         SAVED_STATE_CONTEXT.call_once(|| Mutex::new(Vec::with_capacity(N_MAX_RECURSION_DEPTH)));
     // The best we can do here is panic and fallback into `FatalExternalError`, because it means that
@@ -96,3 +96,12 @@ impl RecoverableState {
         }
     }
 }
+
+/// The state of a frame, as the frame that runs and those that wait hold it.
+///
+/// The Wasm moves the whole state when a frame waits and goes on. It is deployed, so it keeps
+/// that; every other build moves a pointer.
+#[cfg(target_arch = "wasm32")]
+pub type HeldState = RecoverableState;
+#[cfg(not(target_arch = "wasm32"))]
+pub type HeldState = alloc::boxed::Box<RecoverableState>;

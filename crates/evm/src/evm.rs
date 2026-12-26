@@ -99,13 +99,13 @@ impl EthVM {
     /// Returns EVM result plus precise gas/fuel accounting.
     #[allow(clippy::never_loop)]
     pub fn run_the_loop<SDK: SystemAPI>(mut self, sdk: &mut SDK) -> ExecutionResult {
-        let instruction_table = interruptable_instruction_table();
-        let gas_table = interruptable_gas_table();
+        let instruction_table = &interruptable_instruction_table();
+        let gas_table = &interruptable_gas_table();
         let mut sdk = HostWrapperImpl::wrap(sdk);
         loop {
             match self
                 .interpreter
-                .run_plain(&instruction_table, &gas_table, &mut sdk)
+                .run_plain(instruction_table, gas_table, &mut sdk)
             {
                 InterpreterAction::Return(result) => {
                     let committed_gas = self.interpreter.extend.committed_gas;
@@ -166,8 +166,9 @@ impl EthVM {
         SDK: SystemAPI,
     {
         let mut sdk = HostWrapperImpl::wrap(sdk);
+        let gas_table = &interruptable_gas_table();
         self.interpreter
-            .run_plain(instruction_table, &interruptable_gas_table(), &mut sdk)
+            .run_plain(instruction_table, gas_table, &mut sdk)
     }
 
     /// Commit interpreter gas deltas to the host (fuel) and snapshot the state.

@@ -1,8 +1,8 @@
 mod state;
 
 use crate::{
-    debug_log, system::state::RecoverableState, Address, Bytes, ContextReader, SharedAPI,
-    StorageAPI, SystemAPI, B256, U256,
+    debug_log, system::state::HeldState, Address, Bytes, ContextReader, SharedAPI, StorageAPI,
+    SystemAPI, B256, U256,
 };
 use alloc::{borrow::Cow, vec, vec::Vec};
 pub use fluentbase_types::system::*;
@@ -14,7 +14,7 @@ pub use state::lock_state_context;
 
 pub struct SystemContextImpl<API> {
     native_sdk: API,
-    state: RecoverableState,
+    state: HeldState,
     interruption: Option<Bytes>,
     metadata: Option<Bytes>,
 }
@@ -24,7 +24,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
     pub fn new(native_sdk: API) -> Self {
         let output_size = native_sdk.output_size() as usize;
         if output_size > 0 {
-            let mut state = RecoverableState::recover();
+            let mut state = state::RecoverableState::recover();
             // If we have previously allocated intermediary state then drop it and gc, otherwise
             // this memory blocks gc, and we never deallocate it, which leads to memory leaks.
             // It happens because our `BlockListAllocator` uses a bump-only technique and deallocates
@@ -58,7 +58,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
             native_sdk.read(&mut input, 0);
             let (input, _): (RuntimeNewFrameInputV1, usize) =
                 decode_from_bytes(input.into(), bincode::config::legacy()).unwrap();
-            let state = RecoverableState::new(input);
+            let state = HeldState::from(state::RecoverableState::new(input));
             return Self {
                 native_sdk,
                 state,
@@ -351,7 +351,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
     ) -> Self {
         Self {
             native_sdk,
-            state: RecoverableState::start(metadata, input, context),
+            state: HeldState::from(state::RecoverableState::start(metadata, input, context)),
             interruption: None,
             metadata: None,
         }
@@ -359,7 +359,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
 
     /// Goes on with the frame that waited last.
     pub fn resume(native_sdk: API, outcome: RuntimeInterruptionOutcomeV1) -> Self {
-        let mut state = RecoverableState::recover();
+        let mut state = state::RecoverableState::recover();
         state.intermediary_input = None;
         state.interruption_outcome = Some(outcome);
         Self {

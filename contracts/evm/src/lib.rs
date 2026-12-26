@@ -119,8 +119,8 @@ pub fn deploy_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
         }
         Some(evm) => evm,
     };
-    let instruction_table = interruptable_instruction_table::<SDK>();
-    match evm.run_step(&instruction_table, sdk) {
+    let instruction_table = &interruptable_instruction_table::<SDK>();
+    match evm.run_step(instruction_table, sdk) {
         InterpreterAction::Return(result) => {
             let committed_gas = evm.interpreter.extend.committed_gas;
             cached_state.remove(&sdk.unique_key());
@@ -190,8 +190,8 @@ pub fn main_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
         }
         Some(evm) => evm,
     };
-    let instruction_table = interruptable_instruction_table::<SDK>();
-    match evm.run_step(&instruction_table, sdk) {
+    let instruction_table = &interruptable_instruction_table::<SDK>();
+    match evm.run_step(instruction_table, sdk) {
         InterpreterAction::Return(result) => {
             evm.sync_evm_gas(sdk);
             cached_state.remove(&sdk.unique_key());

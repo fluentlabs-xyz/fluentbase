@@ -751,7 +751,7 @@ fn returndatacopy<WIRE: InterpreterTypes, H: HostWrapper + ?Sized>(
 }
 
 /// Build an instruction table matching EVM semantics with interruption-aware handlers.
-pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
+pub const fn build_instruction_table<'a, SDK: SystemAPI>(
 ) -> [Instruction<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>; 256] {
     let mut table = instruction_table::<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>();
     use revm_bytecode::opcode::*;
@@ -784,7 +784,7 @@ pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
 
 /// Static charges for delegated execution at Osaka. Host syscalls charge the
 /// complete cost of intercepted opcodes, including their resumed dispatch.
-pub const fn interruptable_gas_table() -> revm_interpreter::GasTable {
+pub const fn build_gas_table() -> revm_interpreter::GasTable {
     use revm_bytecode::opcode::*;
     let mut table =
         revm_interpreter::instructions::gas_table_spec(revm_primitives::hardfork::SpecId::OSAKA);
@@ -818,6 +818,77 @@ pub const fn interruptable_gas_table() -> revm_interpreter::GasTable {
         i += 1;
     }
     table
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use self::{
+    build_gas_table as interruptable_gas_table,
+    build_instruction_table as interruptable_instruction_table,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{interruptable_gas_table, interruptable_instruction_table};
+
+/// What a build for another target than Wasm has in its place: the same tables, made at compile
+/// time and lent, where the Wasm makes them on its stack for each run.
+///
+/// The Wasm is deployed and the line numbers of this file are in its panics, so this stands
+/// behind everything that the Wasm takes.
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use super::{
+        build_gas_table, build_instruction_table, HostWrapperImpl, Instruction, InstructionContext,
+        InstructionExecResult, InstructionResult, InterruptingInterpreter, SystemAPI,
+    };
+
+    type InstructionTable<'a, SDK> =
+        [Instruction<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>; 256];
+
+    /// The instructions of [`build_instruction_table`], with `swap` for SWAP1 to SWAP16.
+    pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
+    ) -> &'a InstructionTable<'a, SDK> {
+        const { &with_swaps(build_instruction_table::<SDK>()) }
+    }
+
+    /// The charges of [`build_gas_table`].
+    pub const fn interruptable_gas_table() -> &'static revm_interpreter::GasTable {
+        const { &build_gas_table() }
+    }
+
+    const fn with_swaps<SDK: SystemAPI>(
+        mut table: InstructionTable<'_, SDK>,
+    ) -> InstructionTable<'_, SDK> {
+        use revm_bytecode::opcode::*;
+        table[SWAP1 as usize] = Instruction::new(swap::<1, _>);
+        table[SWAP2 as usize] = Instruction::new(swap::<2, _>);
+        table[SWAP3 as usize] = Instruction::new(swap::<3, _>);
+        table[SWAP4 as usize] = Instruction::new(swap::<4, _>);
+        table[SWAP5 as usize] = Instruction::new(swap::<5, _>);
+        table[SWAP6 as usize] = Instruction::new(swap::<6, _>);
+        table[SWAP7 as usize] = Instruction::new(swap::<7, _>);
+        table[SWAP8 as usize] = Instruction::new(swap::<8, _>);
+        table[SWAP9 as usize] = Instruction::new(swap::<9, _>);
+        table[SWAP10 as usize] = Instruction::new(swap::<10, _>);
+        table[SWAP11 as usize] = Instruction::new(swap::<11, _>);
+        table[SWAP12 as usize] = Instruction::new(swap::<12, _>);
+        table[SWAP13 as usize] = Instruction::new(swap::<13, _>);
+        table[SWAP14 as usize] = Instruction::new(swap::<14, _>);
+        table[SWAP15 as usize] = Instruction::new(swap::<15, _>);
+        table[SWAP16 as usize] = Instruction::new(swap::<16, _>);
+        table
+    }
+
+    /// SWAP`N` as revm has it, but for how the two words change places: its `swap_nonoverlapping`
+    /// goes byte by byte on RISC-V.
+    fn swap<const N: usize, SDK: SystemAPI>(
+        context: InstructionContext<'_, HostWrapperImpl<'_, SDK>, InterruptingInterpreter>,
+    ) -> InstructionExecResult {
+        let words = context.interpreter.stack.data_mut();
+        let Some(below) = words.len().checked_sub(N + 1) else {
+            return Err(InstructionResult::StackUnderflow);
+        };
+        words.swap(below, below + N);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
