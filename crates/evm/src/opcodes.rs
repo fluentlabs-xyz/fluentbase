@@ -835,13 +835,15 @@ pub use native::{interruptable_gas_table, interruptable_instruction_table};
 /// behind everything that the Wasm takes.
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::*;
-    use revm_bytecode::opcode::*;
+    use super::{
+        build_gas_table, build_instruction_table, HostWrapperImpl, Instruction, InstructionContext,
+        InstructionExecResult, InstructionResult, InterruptingInterpreter, SystemAPI,
+    };
 
     type InstructionTable<'a, SDK> =
         [Instruction<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>; 256];
 
-    /// The instructions of [`build_instruction_table`], with [`swap`] for SWAP1 to SWAP16.
+    /// The instructions of [`build_instruction_table`], with `swap` for SWAP1 to SWAP16.
     pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
     ) -> &'a InstructionTable<'a, SDK> {
         const { &with_swaps(build_instruction_table::<SDK>()) }
@@ -855,6 +857,7 @@ mod native {
     const fn with_swaps<SDK: SystemAPI>(
         mut table: InstructionTable<'_, SDK>,
     ) -> InstructionTable<'_, SDK> {
+        use revm_bytecode::opcode::*;
         table[SWAP1 as usize] = Instruction::new(swap::<1, _>);
         table[SWAP2 as usize] = Instruction::new(swap::<2, _>);
         table[SWAP3 as usize] = Instruction::new(swap::<3, _>);
