@@ -530,6 +530,21 @@ fn in_order_of_upgrade(contracts: &HashMap<&'static str, Address>) -> Vec<Addres
     ordered
 }
 
+const VERIFICATION_FAILED: &str = "verification_failed";
+
+/// What an upgrade left on the chain. An older compiler there stores the same Wasm as other rWasm: that is
+/// no failure, but whoever knows the contract by the hash of the release does not find it.
+fn result_of_upgrade(stored: &RwasmModule, released: &RwasmModule) -> &'static str {
+    if stored == released {
+        "upgraded"
+    } else if stored.hint_section == released.hint_section {
+        eprintln!("WARNING: the compiler on the chain is another one than that of the release: upgrade PRECOMPILE_RUNTIME_UPGRADE, then this contract again");
+        "upgraded_by_another_compiler"
+    } else {
+        VERIFICATION_FAILED
+    }
+}
+
 fn preflight_selected_modules(
     rwasm_module_by_address: &HashMap<Address, RwasmModule>,
     upgrade_list: &[Address],
@@ -721,11 +736,10 @@ async fn main() -> Result<()> {
 
     // Determine which contracts to upgrade.
     let contracts = contracts_to_upgrade();
-    let mut upgrade_list = select_contracts(common, &contracts)?;
+    let upgrade_list = select_contracts(common, &contracts)?;
     if upgrade_list.is_empty() {
         return Ok(());
     }
-    upgrade_list.sort();
     let rwasm_module_by_address = load_release_modules(&genesis, &upgrade_list)?;
     preflight_selected_modules(&rwasm_module_by_address, &upgrade_list)?;
 
@@ -907,15 +921,15 @@ async fn run_upgrade_transactions(
         let (onchain_rwasm, _) = RwasmModule::new_checked(on_chain_code.as_ref())
             .with_context(|| format!("decoding post-upgrade on-chain rwasm for {}", contract))?;
         let verified_hash = crypto_keccak256(onchain_rwasm.hint_section.as_slice());
-        // The compiler on the chain may be another release: it stores the same Wasm as other bytes.
-        if verified_hash != expected_hash {
+        let result = result_of_upgrade(&onchain_rwasm, new_rwasm);
+        if result == VERIFICATION_FAILED {
             manifest.entries.push(UpgradeResultEntry {
                 target: address_hex(contract),
                 expected_hash: hash_hex(expected_hash),
                 transaction_hash: transaction_hash(outcome),
                 receipt_status: receipt_status(outcome),
                 verified_onchain_hash: Some(hash_hex(verified_hash)),
-                result: "verification_failed",
+                result,
             });
             print_result_manifest(&manifest)?;
             bail!(
@@ -931,7 +945,7 @@ async fn run_upgrade_transactions(
             transaction_hash: transaction_hash(outcome),
             receipt_status: receipt_status(outcome),
             verified_onchain_hash: Some(hash_hex(verified_hash)),
-            result: "upgraded",
+            result,
         });
     }
 
@@ -1055,6 +1069,28 @@ mod tests {
             ordered[..2],
             [PRECOMPILE_RUNTIME_UPGRADE, PRECOMPILE_WASM_RUNTIME]
         );
+    }
+
+    #[test]
+    fn an_upgrade_through_another_compiler_is_told_from_one_that_failed() {
+        let module = |version, wasm: &[u8]| {
+            RwasmModule::from(rwasm::RwasmModuleInner {
+                version,
+                hint_section: wasm.to_vec(),
+                ..Default::default()
+            })
+        };
+        let released = module(rwasm::RwasmVersion::V3, b"new");
+        for (stored, result) in [
+            (released.clone(), "upgraded"),
+            (
+                module(rwasm::RwasmVersion::V1, b"new"),
+                "upgraded_by_another_compiler",
+            ),
+            (module(rwasm::RwasmVersion::V3, b"old"), VERIFICATION_FAILED),
+        ] {
+            assert_eq!(result_of_upgrade(&stored, &released), result);
+        }
     }
 
     #[test]
