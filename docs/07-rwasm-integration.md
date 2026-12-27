@@ -54,7 +54,7 @@ bump that introduces them is verified by replaying every historical runtime-upgr
 `ContractRuntime` resolves; a module compiled with `CompilationConfig::entrypoint_name` would reject
 any other name with `UnknownExternalFunction` on both backends.
 
-rWasm 0.7.2 (the pinned version; 0.7.1 plus a Wasmtime fix for the stack counters a tail call
+rWasm 0.7.2 (0.7.1 plus a Wasmtime fix for the stack counters a tail call
 made after a plain call reads) adds `entrypoint_type` to `StrategyDefinition::Rwasm`, the Wasm
 signature a named entrypoint is checked against before it runs; state-routed contracts pass `None`,
 so nothing changes for them. Two execution rules moved for existing bytecode: the interpreter's
@@ -70,6 +70,16 @@ runtime-upgrade guest is rebuilt with an SDK on rWasm 0.7.x, and guests built wi
 reservations for functions with dead code and different active-segment table entries, so a module
 compiled by the node differs byte for byte from the same hint compiled by an older on-chain
 compiler; compare upgrade artifacts by hint-section hash, not by full module equality.
+
+The pinned revision numbers the compiler's output in the third byte of a module (`RwasmVersion`): it
+writes `3`, and runs `1`, which every compiler up to 0.7.3 wrote, as before. A stored contract keeps its
+bytes, its hash and its version. The genesis build, the Wasm runtime and the runtime-upgrade contract
+are three compilers, and all five workspaces patch rWasm to one revision, so that the same Wasm gives the
+same bytes wherever it is compiled. Every node, enclave and proving program has to run a release that
+knows a version before a runtime that writes it is activated. To a node that does not know it the module
+is malformed: the deployment or the upgrade fails with `MalformedBuiltinParams`, where the other nodes
+store the contract, and such a contract cannot be read from the state. A program that proves a block must end there
+instead, since newer nodes may know the version.
 
 ---
 

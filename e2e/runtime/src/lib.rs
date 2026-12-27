@@ -64,6 +64,8 @@ mod gas;
 #[cfg(test)]
 mod nitro;
 #[cfg(test)]
+mod one_compiler;
+#[cfg(test)]
 mod oom;
 #[cfg(test)]
 mod precompile_vectors;

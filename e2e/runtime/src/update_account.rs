@@ -632,7 +632,7 @@ fn upgrade_wasm_runtime(
 }
 
 /// Installs `wasm_module` at `target_address` through the runtime-upgrade contract.
-fn upgrade_wasm_runtime_with(
+pub(crate) fn upgrade_wasm_runtime_with(
     ctx: &mut EvmTestingContext,
     target_address: Address,
     wasm_module: Bytes,
