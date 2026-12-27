@@ -249,6 +249,10 @@ revm-database-interface = { git = "https://github.com/fluentlabs-xyz/revm-rwasm.
 # tiny-keccak
 tiny-keccak = { git = "https://github.com/fluentlabs-xyz/tiny-keccak.git", branch = "rwasm" }
 
+# The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
+# contract have one revision, and whoever proves the chain's blocks has it too.
+rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "d74c824dd83fc83ee16be311b6f85173c2d4ba91" }
+
 [workspace.lints]
 rust.missing_debug_implementations = "warn"
 rust.missing_docs = "warn"

@@ -2886,9 +2886,9 @@ checksum = "5e5032e24019045c762d3c0f28f5b6b8bbf38563a65908389bf7978758920897"
 
 [[package]]
 name = "lru"
-version = "0.18.5"
+version = "0.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
 dependencies = [
  "hashbrown 0.17.1",
 ]
@@ -4172,9 +4172,8 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "rwasm"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f77d82f7f1e198233f2e9f9d844aab30b7d3957d2a52228fb2db3137ef13681e"
+version = "0.7.3"
+source = "git+file:///home/djadjka/Work/rwasm?rev=d74c824dd83fc83ee16be311b6f85173c2d4ba91#d74c824dd83fc83ee16be311b6f85173c2d4ba91"
 dependencies = [
  "bincode 2.0.1",
  "bitvec",

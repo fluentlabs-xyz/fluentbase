@@ -4192,9 +4192,8 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "rwasm"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f77d82f7f1e198233f2e9f9d844aab30b7d3957d2a52228fb2db3137ef13681e"
+version = "0.7.3"
+source = "git+file:///home/djadjka/Work/rwasm?rev=d74c824dd83fc83ee16be311b6f85173c2d4ba91#d74c824dd83fc83ee16be311b6f85173c2d4ba91"
 dependencies = [
  "bincode 2.0.1",
  "bitvec",

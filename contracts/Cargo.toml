@@ -51,6 +51,10 @@ debug = false
 [patch.crates-io]
 # patch tiny-keccak
 tiny-keccak = { git = "https://github.com/fluentlabs-xyz/tiny-keccak.git", branch = "rwasm" }
+
+# The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
+# contract have one revision, and whoever proves the chain's blocks has it too.
+rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "d74c824dd83fc83ee16be311b6f85173c2d4ba91" }
 #bls12_381 = { git = "https://github.com/rwasm-patches/bls12_381.git", branch = "rwasm" }
 # patch revm
 #revm-precompile = { path = "../../revm-rwasm/crates/precompile", default-features = false }

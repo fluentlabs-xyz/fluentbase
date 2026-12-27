@@ -61,3 +61,8 @@ wasmtime = [
 # A single codegen unit keeps the same compile at ~1.6 GiB.
 [profile.release.package.fluentbase-genesis]
 codegen-units = 1
+
+[patch.crates-io]
+# The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
+# contract have one revision, and whoever proves the chain's blocks has it too.
+rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "d74c824dd83fc83ee16be311b6f85173c2d4ba91" }

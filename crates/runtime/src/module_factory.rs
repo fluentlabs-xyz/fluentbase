@@ -281,6 +281,7 @@ mod tests {
             data_section: vec![],
             elem_section: vec![],
             source_pc: 0,
+            ..Default::default()
         }
         .into()
     }
