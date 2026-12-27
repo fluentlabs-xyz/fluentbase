@@ -508,7 +508,7 @@ fn select_contracts(
             if !matches!(answer.to_lowercase().as_str(), "y" | "yes") {
                 return Ok(Vec::new());
             }
-            Ok(contracts.values().copied().collect())
+            Ok(in_order_of_upgrade(contracts))
         }
         Some(key) => {
             let addr = contracts
@@ -517,6 +517,17 @@ fn select_contracts(
             Ok(vec![*addr])
         }
     }
+}
+
+/// Every contract, first the one that compiles all that are upgraded after it, then the Wasm runtime.
+fn in_order_of_upgrade(contracts: &HashMap<&'static str, Address>) -> Vec<Address> {
+    let compilers = [PRECOMPILE_WASM_RUNTIME, PRECOMPILE_RUNTIME_UPGRADE];
+    let mut ordered: Vec<_> = contracts.values().copied().collect();
+    ordered.sort_by_key(|contract| {
+        let place = compilers.iter().position(|compiler| compiler == contract);
+        (std::cmp::Reverse(place), *contract)
+    });
+    ordered
 }
 
 fn preflight_selected_modules(
@@ -896,7 +907,8 @@ async fn run_upgrade_transactions(
         let (onchain_rwasm, _) = RwasmModule::new_checked(on_chain_code.as_ref())
             .with_context(|| format!("decoding post-upgrade on-chain rwasm for {}", contract))?;
         let verified_hash = crypto_keccak256(onchain_rwasm.hint_section.as_slice());
-        if &onchain_rwasm != new_rwasm {
+        // The compiler on the chain may be another release: it stores the same Wasm as other bytes.
+        if verified_hash != expected_hash {
             manifest.entries.push(UpgradeResultEntry {
                 target: address_hex(contract),
                 expected_hash: hash_hex(expected_hash),
@@ -1032,6 +1044,17 @@ mod tests {
         pick_rpc(&common_args(&[])).expect_err("no network flag must be rejected");
         pick_rpc(&common_args(&["--mainnet", "--dev"]))
             .expect_err("two network flags must be rejected");
+    }
+
+    #[test]
+    fn the_compilers_of_the_chain_are_upgraded_before_what_they_compile() {
+        let contracts = contracts_to_upgrade();
+        let ordered = in_order_of_upgrade(&contracts);
+        assert_eq!(ordered.len(), contracts.len());
+        assert_eq!(
+            ordered[..2],
+            [PRECOMPILE_RUNTIME_UPGRADE, PRECOMPILE_WASM_RUNTIME]
+        );
     }
 
     #[test]
