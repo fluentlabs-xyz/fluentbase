@@ -367,7 +367,7 @@ dependencies = [
  "either",
  "serde",
  "serde_with",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -394,7 +394,7 @@ dependencies = [
  "ethereum_ssz_derive",
  "serde",
  "serde_with",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -2337,7 +2337,7 @@ version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4"
 dependencies = [
- "sha2 0.10.9",
+ "sha2",
  "tinyvec",
 ]
 
@@ -2718,7 +2718,7 @@ dependencies = [
  "hmac",
  "k256",
  "serde",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
@@ -2734,7 +2734,7 @@ dependencies = [
  "hmac",
  "k256",
  "serde",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
@@ -2750,7 +2750,7 @@ dependencies = [
  "once_cell",
  "pbkdf2 0.12.2",
  "rand 0.8.6",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
@@ -2766,7 +2766,7 @@ dependencies = [
  "once_cell",
  "pbkdf2 0.12.2",
  "rand 0.8.6",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
 ]
 
@@ -2785,7 +2785,7 @@ dependencies = [
  "ripemd 0.1.3",
  "serde",
  "serde_derive",
- "sha2 0.10.9",
+ "sha2",
  "sha3 0.10.9",
  "thiserror 1.0.69",
 ]
@@ -2804,7 +2804,7 @@ dependencies = [
  "generic-array 0.14.7",
  "ripemd 0.1.3",
  "serde",
- "sha2 0.10.9",
+ "sha2",
  "sha3 0.10.9",
  "thiserror 1.0.69",
 ]
@@ -3369,7 +3369,7 @@ dependencies = [
  "md4",
  "ripemd 0.1.3",
  "sha-1",
- "sha2 0.10.9",
+ "sha2",
  "sha3 0.10.9",
  "streebog",
  "whirlpool",
@@ -4007,7 +4007,7 @@ dependencies = [
  "num-traits",
  "pkcs8",
  "rfc6979",
- "sha2 0.10.9",
+ "sha2",
  "signature",
  "zeroize",
 ]
@@ -4092,7 +4092,7 @@ dependencies = [
  "ed25519",
  "rand_core 0.6.4",
  "serde",
- "sha2 0.10.9",
+ "sha2",
  "subtle",
  "zeroize",
 ]
@@ -4289,7 +4289,7 @@ dependencies = [
  "scrypt",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "sha3 0.10.9",
  "thiserror 1.0.69",
  "uuid 0.8.2",
@@ -4351,7 +4351,7 @@ checksum = "5aa93f58bb1eb3d1e556e4f408ef1dac130bad01ac37db4e7ade45de40d1c86a"
 dependencies = [
  "cpufeatures 0.2.17",
  "ring 0.17.14",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -4605,7 +4605,7 @@ dependencies = [
  "eth-keystore",
  "ethers-core",
  "rand 0.8.6",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
  "tracing",
 ]
@@ -4879,7 +4879,7 @@ dependencies = [
  "rwasm",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "syn 2.0.117",
  "tempfile",
  "toml 0.8.23",
@@ -4967,7 +4967,7 @@ dependencies = [
  "rwasm",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "wat",
 ]
 
@@ -5077,7 +5077,7 @@ dependencies = [
  "rand 0.8.6",
  "reqwest 0.12.28",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tempfile",
  "thiserror 2.0.18",
  "tracing",
@@ -5096,7 +5096,7 @@ dependencies = [
  "rwasm",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tracing",
  "wat",
 ]
@@ -5115,7 +5115,7 @@ dependencies = [
  "rand 0.9.4",
  "rwasm",
  "schnellru",
- "sha2 0.10.9",
+ "sha2",
  "snowbridge-amcl",
  "sp1-curves",
  "tiny-keccak",
@@ -5141,7 +5141,7 @@ dependencies = [
  "rpassword",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "tempfile",
  "tokio",
  "wat",
@@ -6957,7 +6957,7 @@ dependencies = [
  "elliptic-curve",
  "once_cell",
  "serdect 0.2.0",
- "sha2 0.10.9",
+ "sha2",
  "signature",
 ]
 
@@ -7149,7 +7149,7 @@ dependencies = [
  "k256",
  "multihash",
  "quick-protobuf",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 2.0.18",
  "tracing",
  "zeroize",
@@ -8143,7 +8143,7 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "primeorder",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -8374,7 +8374,7 @@ dependencies = [
  "ecdsa",
  "elliptic-curve",
  "primeorder",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -8388,7 +8388,7 @@ dependencies = [
  "elliptic-curve",
  "primeorder",
  "rand_core 0.6.4",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -8502,7 +8502,7 @@ dependencies = [
  "digest 0.10.7",
  "hmac",
  "password-hash 0.4.2",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -8627,7 +8627,7 @@ dependencies = [
  "rsa",
  "sha1",
  "sha1-checked",
- "sha2 0.10.9",
+ "sha2",
  "sha3 0.10.9",
  "signature",
  "smallvec",
@@ -10332,7 +10332,7 @@ dependencies = [
  "rand 0.8.6",
  "reth-network-peers",
  "secp256k1 0.30.0",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
  "tokio-stream",
@@ -10483,7 +10483,7 @@ dependencies = [
  "alloy-rpc-types-engine",
  "ethereum_ssz",
  "ethereum_ssz_derive",
- "sha2 0.10.9",
+ "sha2",
  "snap",
  "thiserror 2.0.18",
 ]
@@ -10500,7 +10500,7 @@ dependencies = [
  "reqwest 0.13.3",
  "reth-era",
  "reth-fs-util",
- "sha2 0.10.9",
+ "sha2",
  "tokio",
 ]
 
@@ -11501,7 +11501,7 @@ dependencies = [
  "reth-primitives-traits",
  "reth-trie-common",
  "serde",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
 ]
@@ -11722,7 +11722,7 @@ dependencies = [
  "revm-inspectors",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 2.0.18",
  "tokio",
  "tokio-stream",
@@ -12433,7 +12433,7 @@ dependencies = [
 [[package]]
 name = "revm"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "revm-bytecode",
  "revm-context",
@@ -12451,7 +12451,7 @@ dependencies = [
 [[package]]
 name = "revm-bytecode"
 version = "43.0.0"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "bitvec",
  "phf 0.14.0",
@@ -12463,7 +12463,7 @@ dependencies = [
 [[package]]
 name = "revm-context"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "bitvec",
  "cfg-if",
@@ -12479,7 +12479,7 @@ dependencies = [
 [[package]]
 name = "revm-context-interface"
 version = "43.0.2"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "alloy-eip2930",
  "alloy-eip7702",
@@ -12494,7 +12494,7 @@ dependencies = [
 [[package]]
 name = "revm-database"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "alloy-eips 2.5.0",
  "derive_more 2.1.1",
@@ -12509,7 +12509,7 @@ dependencies = [
 [[package]]
 name = "revm-database-interface"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "auto_impl",
  "either",
@@ -12522,7 +12522,7 @@ dependencies = [
 [[package]]
 name = "revm-handler"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "auto_impl",
  "derive-where",
@@ -12540,7 +12540,7 @@ dependencies = [
 [[package]]
 name = "revm-inspector"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "auto_impl",
  "either",
@@ -12580,7 +12580,7 @@ dependencies = [
 [[package]]
 name = "revm-interpreter"
 version = "43.0.2"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "revm-bytecode",
  "revm-context-interface",
@@ -12592,7 +12592,7 @@ dependencies = [
 [[package]]
 name = "revm-precompile"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -12611,14 +12611,14 @@ dependencies = [
  "revm-primitives",
  "ripemd 0.2.0",
  "secp256k1 0.31.1",
- "sha2 0.11.1",
+ "sha2",
  "substrate-bn",
 ]
 
 [[package]]
 name = "revm-primitives"
 version = "43.0.0"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "alloy-primitives",
  "once_cell",
@@ -12628,7 +12628,7 @@ dependencies = [
 [[package]]
 name = "revm-state"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=4cac603a6264dca9177e64fe8e0647f6c3b03efa#4cac603a6264dca9177e64fe8e0647f6c3b03efa"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=02f501c07ffdf3e52bacb6736ed5944d83d1ec2c#02f501c07ffdf3e52bacb6736ed5944d83d1ec2c"
 dependencies = [
  "alloy-eip7928 0.4.11",
  "bitflags 2.11.1",
@@ -13226,7 +13226,7 @@ dependencies = [
  "hmac",
  "pbkdf2 0.11.0",
  "salsa20",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -13541,17 +13541,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
-]
-
-[[package]]
-name = "sha2"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
-dependencies = [
- "cfg-if",
- "cpufeatures 0.3.0",
- "digest 0.11.3",
 ]
 
 [[package]]
@@ -13881,7 +13870,7 @@ dependencies = [
  "p3-poseidon2",
  "p3-symmetric",
  "serde",
- "sha2 0.10.9",
+ "sha2",
 ]
 
 [[package]]
@@ -14061,7 +14050,7 @@ dependencies = [
  "semver 1.0.28",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2",
  "thiserror 1.0.69",
  "url",
  "zip",
@@ -15608,7 +15597,7 @@ dependencies = [
  "semver 1.0.28",
  "serde",
  "serde_derive",
- "sha2 0.10.9",
+ "sha2",
  "smallvec",
  "target-lexicon",
  "wasm-encoder 0.248.0",
@@ -15640,7 +15629,7 @@ dependencies = [
  "semver 1.0.28",
  "serde",
  "serde_derive",
- "sha2 0.10.9",
+ "sha2",
  "smallvec",
  "target-lexicon",
  "wasm-encoder 0.248.0",
@@ -15663,7 +15652,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_derive",
- "sha2 0.10.9",
+ "sha2",
  "toml 0.9.12+spec-1.1.0",
  "wasmtime-environ",
  "windows-sys 0.61.2",

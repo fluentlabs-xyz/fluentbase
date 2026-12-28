@@ -51,15 +51,15 @@ rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "d02461e995ed6bc4d5c55d
 
 # The revm whose account code holds the register form of rWasm.
 [patch."https://github.com/fluentlabs-xyz/revm-rwasm.git"]
-revm = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-bytecode = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-context = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-context-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-database = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-database-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-handler = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-inspector = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-interpreter = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-precompile = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-primitives = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
-revm-state = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "4cac603a6264dca9177e64fe8e0647f6c3b03efa" }
+revm = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-bytecode = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-context = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-context-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-database = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-database-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-handler = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-inspector = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-interpreter = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-precompile = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-primitives = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
+revm-state = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "02f501c07ffdf3e52bacb6736ed5944d83d1ec2c" }
