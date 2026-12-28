@@ -3,13 +3,11 @@ pub mod evm;
 pub mod hashes;
 pub mod helpers;
 mod preimage;
-mod rwasm;
 mod sdk;
 mod storage;
 
 pub use context::*;
 pub use preimage::*;
-pub use rwasm::*;
 pub use sdk::*;
 pub use storage::*;
 

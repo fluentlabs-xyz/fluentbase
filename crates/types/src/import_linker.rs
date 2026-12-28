@@ -2,30 +2,29 @@ use crate::{calculate_syscall_fuel, SysFuncIdx};
 use alloc::sync::Arc;
 use rwasm::{ImportLinker, ImportName, ValType};
 
-/// Builds the `fluentbase_v1preview` import linker: the syscall ABI that every system-runtime
-/// hint and every rWasm contract links against.
+/// Builds the `fluentbase_v1preview` import linker: the syscall ABI that every system runtime and
+/// every other rWasm contract is compiled against.
 ///
 /// # Compatibility rules
 ///
 /// This table is consensus data, not an internal API. Once a module importing an entry has
 /// executed on a live network, that entry belongs to the network's history: a node that
-/// re-executes those blocks or serves RPC at those heights loads the hint from state and links
-/// it against the linker compiled into the node. `SystemRuntime::new` runs the rWasm front end
-/// over every hint before instantiation, so an import that no longer resolves fails the whole
-/// frame with `MalformedBuiltinParams` and the full fuel limit consumed, for every system
-/// runtime in the affected range.
+/// re-executes those blocks or serves RPC at those heights loads the module from state, which
+/// names each function of the host by its index here, and takes the function's types from its own
+/// signatures. An index that the host no longer serves traps with `UnknownExternalFunction`; one
+/// that it serves with other types breaks its handler, which counts on its params.
 ///
 /// - Append only. Never remove an entry or change its name, parameter or result types, index,
 ///   or observable behaviour (fuel included) once it has shipped. Commenting out the
 ///   `SysFuncIdx` value reserves the number but does not keep the name resolvable.
 /// - Breaking changes go into a new namespace (a new module name next to
-///   `fluentbase_v1preview`); old hints keep linking against this one.
-/// - A semantic change to an existing syscall changes the result of every historical hint that
+///   `fluentbase_v1preview`); stored modules keep calling the functions of this one.
+/// - A semantic change to an existing syscall changes the result of every historical module that
 ///   calls it and needs a fork height or a code-hash gate, like the other chain rules.
 /// - Removing a handler declares the history that used it unreproducible. Do it only together
 ///   with a documented height below which that network is served from snapshots.
-/// - Admission (`validate_system_runtime`) checks new hints against this table. Nothing checks
-///   this table against hints already in state, so verify a change by loading every hint
+/// - Admission (`admit_rwasm_maybe_system`) checks new modules against this table. Nothing checks
+///   this table against modules already in state, so verify a change by loading every module
 ///   generation ever present at a system address on testnet and mainnet. Discover them from
 ///   state (`eth_getCode` change points), not only from runtime-upgrade events: the early
 ///   testnet generations predate the upgrade contract.

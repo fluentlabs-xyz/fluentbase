@@ -1,6 +1,7 @@
 use crate::{Address, B256, RWASM_SIG, RWASM_SIG_LEN, WASM_SIG, WASM_SIG_LEN};
+use alloc::sync::Arc;
 use core::fmt::Formatter;
-use rwasm::RwasmModule;
+use rwasm::v2::Module;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[allow(non_camel_case_types)]
@@ -27,7 +28,7 @@ impl BytecodeType {
 #[derive(Clone, Debug)]
 pub enum BytecodeOrHash {
     Bytecode {
-        bytecode: RwasmModule,
+        bytecode: Arc<Module>,
         hash: B256,
         address: Address,
     },
