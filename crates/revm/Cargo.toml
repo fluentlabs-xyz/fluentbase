@@ -26,7 +26,7 @@ all = "warn"
 revm = { workspace = true }
 
 # rwasm (keep this dep here to enforce feature propagation)
-rwasm = { workspace = true, default-features = false, features = ["serde"] }
+rwasm = { workspace = true, default-features = false }
 
 tracing = { version = "0.1" }
 
@@ -98,3 +98,6 @@ debug-print = [
     # "rwasm/debug-print",
 ]
 wasmtime = ["fluentbase-runtime/wasmtime", "rwasm/wasmtime"]
+# For a program that proves a block, and never for a node: where this build does not know the version of a
+# module that the chain stores, the program ends, for an error of the frame would be a false result.
+proving = []

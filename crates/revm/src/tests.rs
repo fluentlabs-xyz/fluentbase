@@ -41,16 +41,19 @@ impl MemoryReaderTr for ForwardInputMemoryReader {
     }
 }
 
+mod stored_versions;
+
 mod runtime_upgrade_validation_tests {
     use super::*;
     use fluentbase_sdk::{
         compile_rwasm_maybe_system,
         syscall::{encode, SYSCALL_ID_UPGRADE_WASM_RUNTIME},
-        PRECOMPILE_RUNTIME_UPGRADE,
+        PRECOMPILE_RUNTIME_UPGRADE, PRECOMPILE_WASM_RUNTIME,
     };
     use revm::handler::system_interruption::SystemInterruptionInputs;
+    use std::{format, string::ToString};
 
-    fn upgrade(
+    pub(super) fn upgrade(
         ctx: &mut RwasmContext<InMemoryDB>,
         target: Address,
         binary: &[u8],
@@ -85,26 +88,28 @@ mod runtime_upgrade_validation_tests {
     }
 
     #[test]
-    fn system_runtime_upgrade_rejects_bad_hint_before_writing_code() {
+    fn an_upgrade_that_the_address_does_not_admit_writes_no_code() {
         let target = PRECOMPILE_EVM_RUNTIME;
         let old_code = Bytecode::new_legacy(bytes!("00"));
         let mut db = InMemoryDB::default();
         db.insert_account_info(target, AccountInfo::default().with_code(old_code.clone()));
         let mut ctx = RwasmContext::new(db, RwasmSpecId::PRAGUE);
-        for hint in [
-            b"invalid wasm".to_vec(),
-            wat::parse_str(
-                r#"(module
-            (func $start unreachable) (start $start)
-            (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
-            )
-            .unwrap(),
+        let main = r#"(func (export "main") (param i32 i32) (result i32) i32.const 0)"#;
+        let outside = r#"(memory 1) (data (i32.const 65536) "x")"#;
+        for (made_for, wat) in [
+            // a contract that nobody calls as a runtime
+            (
+                Address::ZERO,
+                r#"(module (func (export "main")))"#.to_string(),
+            ),
+            // a runtime that charges fuel, where the address has one that does not
+            (PRECOMPILE_WASM_RUNTIME, format!("(module {main})")),
+            // one that never starts
+            (target, format!("(module {outside} {main})")),
         ] {
             // Bypass the contract compiler to exercise the host's independent admission gate.
-            let binary = rwasm::RwasmModuleBuilder::default()
-                .with_hint_section(&hint)
-                .build()
-                .serialize();
+            let wasm = wat::parse_str(wat).unwrap();
+            let binary = compile_rwasm_maybe_system(&made_for, &wasm).unwrap().bytes;
             assert_eq!(
                 upgrade(&mut ctx, target, &binary),
                 fluentbase_evm::types::instruction_result_from_exit_code(
@@ -124,7 +129,7 @@ mod runtime_upgrade_validation_tests {
     }
 
     #[test]
-    fn system_runtime_upgrade_accepts_valid_hint() {
+    fn an_upgrade_of_a_system_runtime_stores_its_module() {
         let target = PRECOMPILE_EVM_RUNTIME;
         let mut ctx = RwasmContext::new(InMemoryDB::default(), RwasmSpecId::PRAGUE);
         let wasm = wat::parse_str(
@@ -133,28 +138,7 @@ mod runtime_upgrade_validation_tests {
             (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
         )
         .unwrap();
-        let binary = compile_rwasm_maybe_system(&target, &wasm)
-            .unwrap()
-            .rwasm_module
-            .serialize();
-        assert_eq!(upgrade(&mut ctx, target, &binary), InstructionResult::Stop);
-        assert_eq!(
-            ctx.journaled_state.inner.state[&target]
-                .info
-                .code
-                .as_ref()
-                .unwrap()
-                .original_bytes()
-                .as_ref(),
-            &binary
-        );
-    }
-
-    #[test]
-    fn ordinary_runtime_upgrade_does_not_require_system_hint() {
-        let target = Address::repeat_byte(0xee);
-        let mut ctx = RwasmContext::new(InMemoryDB::default(), RwasmSpecId::PRAGUE);
-        let binary = rwasm::RwasmModule::empty().serialize();
+        let binary = compile_rwasm_maybe_system(&target, &wasm).unwrap().bytes;
         assert_eq!(upgrade(&mut ctx, target, &binary), InstructionResult::Stop);
         assert_eq!(
             ctx.journaled_state.inner.state[&target]
@@ -1952,10 +1936,10 @@ mod terminal_halt_tests {
     use super::*;
     use fluentbase_runtime::{default_runtime_executor, RuntimeContext, RuntimeExecutor};
     use fluentbase_sdk::{
-        import_linker_v1_preview, syscall::SYSCALL_ID_CALL, BytecodeOrHash, FUEL_DENOM_RATE,
+        compile_wasm_to_rwasm, syscall::SYSCALL_ID_CALL, BytecodeOrHash, FUEL_DENOM_RATE,
     };
     use revm::handler::system_interruption::SystemInterruptionInputs;
-    use rwasm::{CompilationConfig, RwasmModule};
+    use std::sync::Arc;
 
     const CONTRACT: Address = address!("2222222222222222222222222222222222222222");
     const CALLEE: Address = address!("3333333333333333333333333333333333333333");
@@ -1974,10 +1958,7 @@ mod terminal_halt_tests {
                     drop))"#,
         )
         .unwrap();
-        let config = CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(import_linker_v1_preview());
-        let (module, _) = RwasmModule::compile(config, &wasm).unwrap();
+        let module = Arc::new(compile_wasm_to_rwasm(&wasm).unwrap().module);
         let result = default_runtime_executor().execute(
             BytecodeOrHash::Bytecode {
                 bytecode: module,

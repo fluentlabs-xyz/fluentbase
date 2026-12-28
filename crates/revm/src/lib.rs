@@ -16,6 +16,7 @@ mod inspector;
 mod precompiles;
 pub mod preimages;
 mod result;
+mod stored_module;
 mod syscall;
 #[cfg(test)]
 mod tests;

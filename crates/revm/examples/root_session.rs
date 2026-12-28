@@ -4,7 +4,7 @@
 use fluentbase_revm::preimages::JournalCodePreimages;
 use fluentbase_runtime::session::{ExecRequest, ExecutionStep, HostResponse, RootExecutionSession};
 use fluentbase_sdk::{
-    import_linker_v1_preview,
+    compile_wasm_to_rwasm,
     syscall::{SYSCALL_ID_STORAGE_READ, SYSCALL_ID_STORAGE_WRITE},
     ExitCode, STATE_MAIN,
 };
@@ -15,19 +15,12 @@ use revm::{
     state::{AccountInfo, Bytecode},
     Journal,
 };
-use rwasm::{CompilationConfig, RwasmModule};
 use std::vec::Vec;
 
 fn code(wat: &str) -> Bytecode {
     let wasm = wat::parse_str(wat).unwrap();
-    let (module, _) = RwasmModule::compile(
-        CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(import_linker_v1_preview()),
-        &wasm,
-    )
-    .unwrap();
-    Bytecode::new_rwasm(module, None)
+    let module = compile_wasm_to_rwasm(&wasm).unwrap().module;
+    Bytecode::new_rwasm(module.into(), None)
 }
 
 fn account(db: &mut InMemoryDB, address: Address, code: Bytecode) {

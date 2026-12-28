@@ -9,22 +9,21 @@
 use crate::{
     api::RwasmFrame,
     gas::{sstore_gas, SstoreGasError},
+    stored_module::module_to_install,
     types::{is_evm_system_precompile, load_account_delegated},
     ExecutionResult, NextAction,
 };
 use fluentbase_evm::{types::instruction_result_from_exit_code, EthereumMetadata};
-use fluentbase_runtime::{
-    default_runtime_executor, runtime::validate_system_runtime, RuntimeExecutor,
-};
+use fluentbase_runtime::{default_runtime_executor, RuntimeExecutor};
 use fluentbase_sdk::{
     byteorder::{ByteOrder, LittleEndian, ReadBytesExt},
     bytes::Buf,
-    calc_create_metadata_address, is_execute_using_system_runtime, Address, Bytes, ExitCode, Log,
-    LogData, B256, EVM_MAX_CODE_SIZE, EXT_CODE_COPY_MAX_COPY_SIZE, FUEL_DENOM_RATE, KECCAK_EMPTY,
-    PRECOMPILE_EVM_RUNTIME, PRECOMPILE_RUNTIME_UPGRADE, STATE_MAIN, U256,
+    calc_create_metadata_address, is_execute_using_system_runtime, Address, Bytes, ExitCode, Log, LogData, B256, EVM_MAX_CODE_SIZE,
+    EXT_CODE_COPY_MAX_COPY_SIZE, FUEL_DENOM_RATE, KECCAK_EMPTY, PRECOMPILE_EVM_RUNTIME,
+    PRECOMPILE_RUNTIME_UPGRADE, STATE_MAIN, U256,
 };
 use revm::{
-    bytecode::{opcode, rwasm::RwasmBytecode, Bytecode},
+    bytecode::{opcode, Bytecode},
     context::{
         journaled_state::JournalLoadError, Cfg, ContextError, ContextTr, CreateScheme, JournalTr,
     },
@@ -1326,20 +1325,13 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 bytecode_size = rwasm_binary.len(),
                 "Upgrading genesis runtime"
             );
-            // Make sure rWasm bytecode provided matches magic bytes
-            let Ok(rwasm_bytecode) = RwasmBytecode::new(rwasm_binary.clone()) else {
+            // Admission must be identical on both node flavours and complete before state writes.
+            // It is here, not in the contract, since a replacement of the runtime-upgrade contract
+            // can invoke this syscall directly.
+            let Some(rwasm_module) = module_to_install(&target_address, &rwasm_binary) else {
                 return_halt!(MalformedBuiltinParams);
             };
-            // Admission must be identical on both node flavours and complete before state writes.
-            // Validate the hint actually executed by system runtimes, including when this syscall
-            // is invoked directly by a replacement runtime-upgrade contract.
-            if is_execute_using_system_runtime(&target_address)
-                && validate_system_runtime(&rwasm_bytecode.module.hint_section, target_address)
-                    .is_err()
-            {
-                return_halt!(MalformedBuiltinParams);
-            }
-            let bytecode = Bytecode::Rwasm(rwasm_bytecode.into());
+            let bytecode = Bytecode::new_rwasm(rwasm_module, Some(rwasm_binary));
             // Make sure an account is loaded
             _ = ctx.journal_mut().load_account_with_code(target_address)?;
             ctx.journal_mut().set_code(target_address, bytecode);

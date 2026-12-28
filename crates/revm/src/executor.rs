@@ -2,6 +2,7 @@ use crate::{
     api::RwasmFrame,
     eip2935::eip2935_compute_storage_keys,
     inspector::inspect_syscall,
+    stored_module::module_to_store,
     syscall::{execute_rwasm_interruption, DefaultRuntimeExecutorMemoryReader},
     ExecutionResult, NextAction,
 };
@@ -14,7 +15,6 @@ use fluentbase_runtime::{
 };
 use fluentbase_sdk::{
     bincode, is_delegated_runtime_address, is_execute_using_system_runtime, keccak256,
-    rwasm_core::RwasmModule,
     system::{
         JournalLog, RuntimeExecutionOutcomeV1, RuntimeInterruptionOutcomeV1, RuntimeNewFrameInputV1,
     },
@@ -148,8 +148,7 @@ pub(crate) fn run_rwasm_loop<CTX: ContextTr, INSP: Inspector<CTX>>(
         // - the rWasm module (prefix)
         // - constructor parameters (suffix)
         // Check `contracts/wasm/lib.rs` for more
-        let Ok((rwasm_module, bytes_read)) =
-            RwasmModule::new_checked(interpreter_result.output.as_ref())
+        let Some((rwasm_module, bytes_read)) = module_to_store(interpreter_result.output.as_ref())
         else {
             return Ok(NextAction::error(
                 ExitCode::MalformedBuiltinParams,

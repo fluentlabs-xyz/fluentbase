@@ -1,6 +1,6 @@
 use super::*;
 use fluentbase_runtime::session::{ExecutionStep, RootExecutionSession, SessionError};
-use fluentbase_sdk::{import_linker_v1_preview, STATE_MAIN};
+use fluentbase_sdk::{compile_wasm_to_rwasm, STATE_MAIN};
 use revm::{
     context::JournalTr,
     database::InMemoryDB,
@@ -8,18 +8,11 @@ use revm::{
     state::{AccountInfo, Bytecode},
     Journal,
 };
-use rwasm::{CompilationConfig, RwasmModule};
 
 fn code(wat: &str) -> Bytecode {
     let wasm = wat::parse_str(wat).unwrap();
-    let (module, _) = RwasmModule::compile(
-        CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(import_linker_v1_preview()),
-        &wasm,
-    )
-    .unwrap();
-    Bytecode::new_rwasm(module, None)
+    let module = compile_wasm_to_rwasm(&wasm).unwrap().module;
+    Bytecode::new_rwasm(module.into(), None)
 }
 
 fn account(db: &mut InMemoryDB, address: Address, code: Bytecode) {
