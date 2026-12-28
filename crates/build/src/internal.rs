@@ -7,8 +7,7 @@
 //! This module is not intended for external use.
 
 use cargo_metadata::{CrateType, Metadata, MetadataCommand, TargetKind};
-use fluentbase_sdk::{compile_wasm_to_rwasm_with_config, default_compilation_config, keccak256};
-use rwasm::CompilationConfig;
+use fluentbase_sdk::{compile_wasm_to_rwasm, keccak256};
 use std::{env, fs, path::PathBuf, process::Command, str::from_utf8};
 
 #[derive(Debug, Clone)]
@@ -129,12 +128,9 @@ pub fn go_to_wasm() -> PathBuf {
     wasm_artifact_path
 }
 
-pub fn wasm_to_rwasm(wasm_path: &PathBuf, config: CompilationConfig) -> PathBuf {
+pub fn wasm_to_rwasm(wasm_path: &PathBuf) -> PathBuf {
     let wasm = fs::read(wasm_path).unwrap();
-    let rwasm: Vec<u8> = compile_wasm_to_rwasm_with_config(wasm.as_slice(), config.clone())
-        .unwrap()
-        .rwasm_module
-        .serialize();
+    let rwasm = compile_wasm_to_rwasm(&wasm).unwrap().bytes;
     let rwasm_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("lib.rwasm");
     fs::write(&rwasm_path, &rwasm).unwrap();
     rwasm_path
@@ -240,8 +236,7 @@ pub fn build_default_genesis_contract_ext(paths: &[&str]) {
     copy_wasm_and_wat(&wasm_path);
 
     // Compile WASM to RWASM
-    let rwasm_config = default_compilation_config().with_builtins_consume_fuel(false);
-    let rwasm_path = wasm_to_rwasm(&wasm_path, rwasm_config);
+    let rwasm_path = wasm_to_rwasm(&wasm_path);
 
     println!(
         "cargo:rustc-env=FLUENTBASE_WASM_ARTIFACT_PATH={}",

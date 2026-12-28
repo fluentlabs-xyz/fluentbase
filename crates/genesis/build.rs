@@ -10,16 +10,10 @@ use alloy_genesis::{ChainConfig, Genesis, GenesisAccount};
 use fluentbase_evm::EthereumMetadata;
 use fluentbase_revm::revm::bytecode::{rwasm::RWASM_MAGIC_BYTES, Bytecode};
 use fluentbase_sdk::{
-    address, compilation_config_fingerprint_for_contract_address, compile_rwasm_maybe_system,
-    keccak256, Address, Bytes, B256, PRECOMPILE_CREATE2_FACTORY, PRECOMPILE_EVM_RUNTIME,
-    PRECOMPILE_ROLLUP_BRIDGE_DEPLOYER, U256,
+    address, admit_rwasm_maybe_system, compile_rwasm_maybe_system, keccak256, Address, Bytes, B256,
+    PRECOMPILE_CREATE2_FACTORY, PRECOMPILE_EVM_RUNTIME, PRECOMPILE_ROLLUP_BRIDGE_DEPLOYER, U256,
 };
-use std::{
-    collections::{BTreeMap, HashMap},
-    env, fs,
-    path::PathBuf,
-    time::Instant,
-};
+use std::{collections::BTreeMap, env, fs, path::PathBuf, time::Instant};
 
 #[rustfmt::skip]
 /// System contracts installed at genesis.
@@ -87,56 +81,32 @@ fn default_chain_config(chain_id: u64) -> ChainConfig {
     }
 }
 
-/// Ensures each compatible WASM artifact is compiled to RWASM exactly once, caching the results.
-/// This optimization is particularly valuable for large, unoptimized contracts.
-fn compile_all_contracts() -> HashMap<Address, (B256, Bytes)> {
-    let mut compilation_cache = HashMap::new();
-    let mut artifacts_by_address = HashMap::new();
-
-    for (address, contract) in GENESIS_CONTRACTS {
-        let wasm_hash = keccak256(contract.wasm_bytecode);
-        let config_fingerprint =
-            compilation_config_fingerprint_for_contract_address(address).identity_hash();
-        let cache_key = (wasm_hash, config_fingerprint);
-
-        if let Some(result) = compilation_cache.get(&cache_key).cloned() {
-            artifacts_by_address.insert(*address, result);
-            continue;
-        }
-
-        let start = Instant::now();
-        let rwasm_bytecode = compile_rwasm_maybe_system(address, contract.wasm_bytecode)
-            .expect(format!("failed to compile ({}), because of: ", contract.name).as_str());
-        assert_eq!(
-            rwasm_bytecode.config_fingerprint.identity_hash(),
-            config_fingerprint
-        );
-        assert_eq!(rwasm_bytecode.constructor_params.len(), 0);
-        let rwasm_bytecode: Bytes = rwasm_bytecode.rwasm_module.serialize().into();
-        let hash = keccak256(rwasm_bytecode.as_ref());
-        let result = (hash, rwasm_bytecode.clone());
-        compilation_cache.insert(cache_key, result.clone());
-        artifacts_by_address.insert(*address, result);
-        eprintln!(
-            "{} time={: <3}ms | wasm={: <5}KiB | rwasm={: <5}KiB | increased={:.1}x",
-            format!("{: <30}", contract.name), // Pads with dots to 20 chars
-            start.elapsed().as_millis(),
-            contract.wasm_bytecode.len() / 1024,
-            rwasm_bytecode.len() / 1024,
-            rwasm_bytecode.len() as f64 / contract.wasm_bytecode.len() as f64,
-        );
-    }
-    artifacts_by_address
+/// The module of the contract at `address`, as the chain stores it.
+fn compile_contract(address: &Address, name: &str, wasm: &[u8]) -> Bytes {
+    let start = Instant::now();
+    let compiled = compile_rwasm_maybe_system(address, wasm)
+        .unwrap_or_else(|error| panic!("failed to compile {name}: {error}"));
+    // an upgrade of the contract is held to the same
+    admit_rwasm_maybe_system(address, &compiled.module)
+        .unwrap_or_else(|error| panic!("{name} cannot stand at {address}: {error}"));
+    assert!(compiled.constructor_params.is_empty());
+    eprintln!(
+        "{name: <40} time={: <3}ms | wasm={: <5}KiB | rwasm={: <5}KiB | increased={:.1}x",
+        start.elapsed().as_millis(),
+        wasm.len() / 1024,
+        compiled.bytes.len() / 1024,
+        compiled.bytes.len() as f64 / wasm.len() as f64,
+    );
+    compiled.bytes.into()
 }
 
 fn write_permissive_evm_runtime() {
-    let rwasm_bytecode = compile_rwasm_maybe_system(
+    let contract = fluentbase_contracts::FLUENTBASE_CONTRACTS_EVM_PERMISSIVE;
+    let rwasm_bytecode = compile_contract(
         &PRECOMPILE_EVM_RUNTIME,
-        fluentbase_contracts::FLUENTBASE_CONTRACTS_EVM_PERMISSIVE.wasm_bytecode,
-    )
-    .expect("failed to compile permissive EVM runtime");
-    assert_eq!(rwasm_bytecode.constructor_params.len(), 0);
-    let rwasm_bytecode: Bytes = rwasm_bytecode.rwasm_module.serialize().into();
+        contract.name,
+        contract.wasm_bytecode,
+    );
     let runtime_path =
         PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("evm-runtime-permissive.rwasm");
     fs::write(&runtime_path, rwasm_bytecode.as_ref()).unwrap();
@@ -208,11 +178,11 @@ fn main() {
     code.push("}".to_string());
     code.push("static BUILD_OUTPUTS: &[BuildOutput] = &[".to_string());
 
-    let rwasm_artifacts = compile_all_contracts();
     write_permissive_evm_runtime();
 
     for (address, contract) in GENESIS_CONTRACTS {
-        let (rwasm_bytecode_hash, rwasm_bytecode) = rwasm_artifacts.get(address).unwrap().clone();
+        let rwasm_bytecode = compile_contract(address, contract.name, contract.wasm_bytecode);
+        let rwasm_bytecode_hash = keccak256(&rwasm_bytecode);
         init_contract(
             &mut code,
             &mut alloc,

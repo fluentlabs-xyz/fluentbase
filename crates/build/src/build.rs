@@ -462,7 +462,7 @@ fn generate_artifacts(
                     .map_err(|e| anyhow::anyhow!("rWASM compilation failed: {:?}", e))?;
 
                 let rwasm_path = output_dir.join("lib.rwasm");
-                fs::write(&rwasm_path, rwasm_result.rwasm_module.serialize())?;
+                fs::write(&rwasm_path, rwasm_result.bytes)?;
                 result.rwasm_path = Some(rwasm_path);
             }
 
