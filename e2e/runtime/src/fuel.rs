@@ -11,9 +11,8 @@
 use crate::EvmTestingContextWithGenesis;
 use fluentbase_runtime::{default_runtime_executor, RuntimeContext, RuntimeExecutor};
 use fluentbase_sdk::{
-    bytes::BytesMut, compile_wasm_to_rwasm_with_config, default_compilation_config,
-    import_linker_v1_preview, BytecodeOrHash, ContractContextV1, SharedContextInputV1,
-    PRECOMPILE_NITRO_VERIFIER, PRECOMPILE_WEBAUTHN_VERIFIER, STATE_MAIN,
+    bytes::BytesMut, import_linker_v1_preview, BytecodeOrHash, ContractContextV1,
+    SharedContextInputV1, PRECOMPILE_NITRO_VERIFIER, PRECOMPILE_WEBAUTHN_VERIFIER, STATE_MAIN,
 };
 use fluentbase_testing::{EvmTestingContext, TxBuilder};
 use revm::primitives::{keccak256, Address, Bytes, U256};

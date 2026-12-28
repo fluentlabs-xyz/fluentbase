@@ -4,7 +4,7 @@ use bytes::BytesMut;
 use fluentbase_codec::SolidityABI;
 use fluentbase_genesis::GENESIS_CONTRACTS_BY_ADDRESS;
 use fluentbase_sdk::{
-    address, bytes, compile_rwasm_maybe_system, crypto::crypto_keccak256,
+    address, bytes, compile_rwasm_maybe_system, crypto::crypto_keccak256, rwasm_core::v2::Error,
     system::RuntimeExecutionOutcomeV1, Address, Bytes, B256, DEFAULT_UPDATE_GENESIS_AUTH,
     PRECOMPILE_EVM_RUNTIME, PRECOMPILE_IDENTITY, PRECOMPILE_RIPEMD160, PRECOMPILE_RUNTIME_UPGRADE,
     PRECOMPILE_SECP256K1_RECOVER, PRECOMPILE_WEBAUTHN_VERIFIER, U256, UPDATE_GENESIS_PREFIX,
@@ -199,8 +199,7 @@ fn test_update_account_code_by_auth() {
     let rwasm_bytecode_should_be =
         compile_rwasm_maybe_system(&PRECOMPILE_EVM_RUNTIME, &wasm_module)
             .unwrap()
-            .rwasm_module
-            .serialize();
+            .bytes;
     assert_eq!(
         new_code.original_bytes().as_ref(),
         &rwasm_bytecode_should_be
@@ -470,22 +469,6 @@ const FLUENT_TARGET: Address = PRECOMPILE_WEBAUTHN_VERIFIER;
 const UPDATER_ADDRESS: Address = address!("0x8888888888888888888888888888888888888888");
 
 #[test]
-fn test_system_runtime_genesis_hints_pass_upgrade_validation() {
-    for (address, contract) in GENESIS_CONTRACTS_BY_ADDRESS.iter() {
-        if !fluentbase_sdk::is_execute_using_system_runtime(address) {
-            continue;
-        }
-        let module = rwasm::RwasmModule::new_checked(&contract.rwasm_bytecode)
-            .unwrap()
-            .0;
-        fluentbase_runtime::runtime::validate_system_runtime(&module.hint_section, *address)
-            .unwrap_or_else(|error| {
-                panic!("{} ({address}) failed validation: {error}", contract.name)
-            });
-    }
-}
-
-#[test]
 fn test_system_runtime_upgrade_rejects_incompatible_main_without_state_changes() {
     let mut ctx = EvmTestingContext::default().with_full_genesis();
     let target = PRECOMPILE_WEBAUTHN_VERIFIER;
@@ -497,8 +480,9 @@ fn test_system_runtime_upgrade_rejects_incompatible_main_without_state_changes()
     )
     .unwrap()
     .into();
-    // The contract's rWasm compiler accepts this signature, but SystemRuntime reads an i32.
-    assert!(compile_rwasm_maybe_system(&target, &wasm).is_ok());
+    // The status of a system runtime is an i32.
+    let compiled = compile_rwasm_maybe_system(&target, &wasm);
+    assert!(matches!(compiled, Err(Error::EntryType(name)) if &*name == "main"));
     let input = upgradeToCall {
         target_address: target,
         genesis_hash: U256::ZERO,
@@ -570,8 +554,7 @@ fn upgrade_wasm_module() -> Bytes {
 fn installed_rwasm_bytecode(target_address: Address, wasm_module: &Bytes) -> Vec<u8> {
     compile_rwasm_maybe_system(&target_address, wasm_module)
         .unwrap()
-        .rwasm_module
-        .serialize()
+        .bytes
 }
 
 /// Decodes the single `RuntimeUpgraded` log of a successful upgrade with a standard Solidity log

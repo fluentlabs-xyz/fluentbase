@@ -17,7 +17,6 @@ fluentbase-sdk = { workspace = true }
 fluentbase-testing = { workspace = true }
 fluentbase-contracts = { workspace = true }
 
-alloy-genesis = { workspace = true }
 alloy-signer-local = "1.7.3"
 alloy-signer = "1.7.3"
 rwasm = { workspace = true }
@@ -26,17 +25,13 @@ fluentbase-revm = { workspace = true }
 hex-literal = { workspace = true }
 hex = { workspace = true }
 alloy-sol-types = { workspace = true }
-eyre = { workspace = true }
-directories = "6.0.0"
 wat = { version = "1.223.0" }
 paste = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 rand = { version = "0.9.1" }
 sha2 = { workspace = true }
 bytes = "1.11.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-flate2 = { workspace = true }
 
 [dev-dependencies]
 fluentbase-sdk = { workspace = true }

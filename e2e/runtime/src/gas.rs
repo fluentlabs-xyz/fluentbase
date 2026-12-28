@@ -3,8 +3,8 @@ use core::str::from_utf8;
 use fluentbase_codec::byteorder::LittleEndian;
 use fluentbase_contracts::FLUENTBASE_EXAMPLES_GREETING;
 use fluentbase_sdk::{
-    address, byteorder::ByteOrder, bytes, syscall::SYSCALL_ID_CALL, Address, SysFuncIdx,
-    FUEL_DENOM_RATE, STATE_MAIN, TX_GAS_LIMIT_CAP, U256,
+    address, byteorder::ByteOrder, bytes, compile_rwasm_maybe_system, syscall::SYSCALL_ID_CALL,
+    Address, FUEL_DENOM_RATE, STATE_MAIN, TX_GAS_LIMIT_CAP, U256,
 };
 use fluentbase_testing::{EvmTestingContext, TxBuilder};
 use hex_literal::hex;
@@ -39,7 +39,28 @@ fn test_tx_gas_limit_cap() {
     let result = at.try_exec().unwrap();
     assert!(result.is_success(), "{result:?}");
 }
-use rwasm::{instruction_set, RwasmModule, RwasmModuleBuilder, RwasmModuleInner};
+
+/// A contract that pays for nothing by itself, so that a test charges what it names.
+fn unmetered(wat: &str) -> Vec<u8> {
+    let wasm = wat::parse_str(wat).unwrap();
+    compile_rwasm_maybe_system(&Address::ZERO, &wasm)
+        .unwrap()
+        .bytes
+}
+
+/// A contract that charges `fuel` and writes the byte `answer`.
+fn answers(fuel: u64, answer: u8) -> Vec<u8> {
+    unmetered(&format!(
+        r#"(module
+            (import "fluentbase_v1preview" "_write" (func $write (param i32 i32)))
+            (import "fluentbase_v1preview" "_charge_fuel" (func $charge_fuel (param i64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "\{answer:02x}")
+            (func (export "main")
+                (call $charge_fuel (i64.const {fuel}))
+                (call $write (i32.const 0) (i32.const 1))))"#
+    ))
+}
 
 #[test]
 fn test_simple_nested_call() {
@@ -47,120 +68,43 @@ fn test_simple_nested_call() {
     const ACCOUNT1_ADDRESS: Address = address!("1111111111111111111111111111111111111111");
     const ACCOUNT2_ADDRESS: Address = address!("1111111111111111111111111111111111111112");
     const ACCOUNT3_ADDRESS: Address = address!("1111111111111111111111111111111111111113");
-    let _account1 = ctx.add_rwasm_contract(
-        ACCOUNT1_ADDRESS,
-        RwasmModuleBuilder::new(instruction_set! {
-            ConsumeFuel(1 * FUEL_DENOM_RATE)
-            // add one memory page
-            I32Const(1)
-            MemoryGrow
-            Drop
-            // write exit code into 0 memory offset
-            I32Const(0)
-            I32Const(100)
-            I32Store(0)
-            // call write output (offset=0, length=1)
-            I32Const(0)
-            I32Const(1)
-            Call(SysFuncIdx::WRITE_OUTPUT)
-            // exit 0
-            I32Const(0)
-            Call(SysFuncIdx::EXIT)
-        }),
-    );
-    let _account2 = ctx.add_rwasm_contract(
-        ACCOUNT2_ADDRESS,
-        RwasmModuleBuilder::new(instruction_set! {
-            ConsumeFuel(2 * FUEL_DENOM_RATE)
-            // add one memory page
-            I32Const(1)
-            MemoryGrow
-            Drop
-            // write exit code into 0 memory offset
-            I32Const(0)
-            I32Const(20)
-            I32Store(0)
-            // call write output (offset=0, length=1)
-            I32Const(0)
-            I32Const(1)
-            Call(SysFuncIdx::WRITE_OUTPUT)
-            // exit 0
-            I32Const(0)
-            Call(SysFuncIdx::EXIT)
-        }),
-    );
-    let mut data_section = vec![];
-    data_section.extend_from_slice(&SYSCALL_ID_CALL.0); // 0..32
-    data_section.extend_from_slice(ACCOUNT1_ADDRESS.as_slice()); // 32..
-    data_section.extend_from_slice(U256::ZERO.as_le_slice());
-    data_section.extend_from_slice(ACCOUNT2_ADDRESS.as_slice()); // 84..
-    data_section.extend_from_slice(U256::ZERO.as_le_slice());
-    data_section.extend_from_slice(&[0, 0, 0, 0]); // 136..
-    assert_eq!(data_section.len(), 140);
-    let code_section = instruction_set! {
-        // alloc and init memory
-        I32Const(1)
-        MemoryGrow
-        Drop
-        I32Const(0)
-        I32Const(0)
-        I32Const(data_section.len() as u32)
-        MemoryInit(0)
-        DataDrop(0)
-        // sys exec hash
-        ConsumeFuel(1 * FUEL_DENOM_RATE)
-        I32Const(0) // hash32_ptr
-        I32Const(32) // input_ptr
-        I32Const(52) // input_len
-        I32Const(0) // fuel_ptr
-        I32Const(STATE_MAIN) // state
-        Call(SysFuncIdx::EXEC)
-        Drop
-        I32Const(200) // target offset
-        I32Const(0) // source offest
-        I32Const(1) // buffer length
-        Call(SysFuncIdx::READ_OUTPUT)
-        // sys exec hash
-        ConsumeFuel(2 * FUEL_DENOM_RATE)
-        I32Const(0) // hash32_ptr
-        I32Const(84) // input_ptr
-        I32Const(52) // input_len
-        I32Const(0) // fuel_ptr
-        I32Const(STATE_MAIN) // state
-        Call(SysFuncIdx::EXEC)
-        Drop
-        I32Const(201) // target offset
-        I32Const(0) // source offest
-        I32Const(1) // buffer length
-        Call(SysFuncIdx::READ_OUTPUT)
-        // write the sum of two result codes into 1 byte result
-        ConsumeFuel(3 * FUEL_DENOM_RATE)
-        I32Const(200)
-        I32Load8U(0)
-        I32Const(201)
-        I32Load8U(0)
-        I32Add
-        LocalGet(1)
-        I32Const(136)
-        LocalSet(2)
-        I32Store(0)
-        // call "_write" func
-        I32Const(136) // offset
-        I32Const(4) // length
-        Call(SysFuncIdx::WRITE_OUTPUT)
-        // exit with 0 exit code
-        ConsumeFuel(4 * FUEL_DENOM_RATE)
-        I32Const(0)
-        Call(SysFuncIdx::EXIT)
-    };
-    ctx.add_rwasm_contract(
-        ACCOUNT3_ADDRESS,
-        RwasmModuleInner {
-            code_section,
-            data_section,
-            ..Default::default()
-        },
-    );
+    ctx.add_rwasm_contract(ACCOUNT1_ADDRESS, answers(1 * FUEL_DENOM_RATE, 100));
+    ctx.add_rwasm_contract(ACCOUNT2_ADDRESS, answers(2 * FUEL_DENOM_RATE, 20));
+    let calls = [
+        &SYSCALL_ID_CALL.0[..],      // 0..32
+        ACCOUNT1_ADDRESS.as_slice(), // 32..
+        &[0; 32],                    // no value
+        ACCOUNT2_ADDRESS.as_slice(), // 84..
+        &[0; 32],                    // no value
+    ]
+    .concat();
+    assert_eq!(calls.len(), 136);
+    let fuel = 10 * FUEL_DENOM_RATE;
+    let calls: String = calls.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    let caller = unmetered(&format!(
+        r#"(module
+            (import "fluentbase_v1preview" "_exec"
+                (func $exec (param i32 i32 i32 i32 i32) (result i32)))
+            (import "fluentbase_v1preview" "_read_output"
+                (func $read_output (param i32 i32 i32)))
+            (import "fluentbase_v1preview" "_write" (func $write (param i32 i32)))
+            (import "fluentbase_v1preview" "_charge_fuel" (func $charge_fuel (param i64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{calls}")
+            (func (export "main")
+                (call $charge_fuel (i64.const {fuel}))
+                (drop (call $exec (i32.const 0) (i32.const 32) (i32.const 52)
+                    (i32.const 0) (i32.const {STATE_MAIN})))
+                (call $read_output (i32.const 200) (i32.const 0) (i32.const 1))
+                (drop (call $exec (i32.const 0) (i32.const 84) (i32.const 52)
+                    (i32.const 0) (i32.const {STATE_MAIN})))
+                (call $read_output (i32.const 201) (i32.const 0) (i32.const 1))
+                (i32.store (i32.const 136) (i32.add
+                    (i32.load8_u (i32.const 200))
+                    (i32.load8_u (i32.const 201))))
+                (call $write (i32.const 136) (i32.const 4))))"#
+    ));
+    ctx.add_rwasm_contract(ACCOUNT3_ADDRESS, caller);
     let result = TxBuilder::call(&mut ctx, ACCOUNT3_ADDRESS)
         .caller(Address::ZERO)
         .gas_price(0)
@@ -175,13 +119,8 @@ fn test_simple_nested_call() {
     assert!(result.is_success());
     // 21k is tx cost
     // + 2600 * 2 nested calls
-    // + account1 call 1000 = 1 gas
-    // + account2 call 2000 = 2 gas
-    // + account3 call 1024 (mem) + 1000 + 2000 + 3000 + 4000 = 12 gas
-    // Result: 21000+2600*2 + 3+4+12 = 26219
-    // TODO(dmitry123): "we don't do ceil rounding for consumed fuel"
-    assert_eq!(result.tx_gas_used(), 26213);
-    // assert_eq!(result.tx_gas_used(), 26219);
+    // + account1, account2 and account3: 1 + 2 + 10 gas
+    assert_eq!(result.tx_gas_used(), 21000 + 2 * 2600 + 1 + 2 + 10);
 }
 
 #[test]
@@ -215,25 +154,16 @@ fn test_deploy_gas_spend() {
 fn test_blended_gas_spend_wasm_from_evm() {
     let mut ctx = EvmTestingContext::default().with_full_genesis();
     const ACCOUNT1_ADDRESS: Address = address!("1111111111111111111111111111111111111111");
-    const ACCOUNT2_ADDRESS: Address = address!("1111111111111111111111111111111111111112");
     const DEPLOYER_ADDRESS: Address = Address::ZERO;
 
-    let _account1 = ctx.add_rwasm_contract(
-        ACCOUNT1_ADDRESS,
-        RwasmModuleBuilder::new(instruction_set! {
-            ConsumeFuel(1000u32)
-            I32Const(-1)
-            Call(SysFuncIdx::EXIT)
-        }),
+    let exits = unmetered(
+        r#"(module
+            (import "fluentbase_v1preview" "_exit" (func $exit (param i32)))
+            (import "fluentbase_v1preview" "_charge_fuel" (func $charge_fuel (param i64)))
+            (func (export "main")
+                (call $charge_fuel (i64.const 1000)) (call $exit (i32.const -1))))"#,
     );
-    let _account2 = ctx.add_rwasm_contract(
-        ACCOUNT2_ADDRESS,
-        RwasmModuleBuilder::new(instruction_set! {
-            ConsumeFuel(2000u32)
-            I32Const(-20)
-            Call(SysFuncIdx::EXIT)
-        }),
-    );
+    ctx.add_rwasm_contract(ACCOUNT1_ADDRESS, exits);
 
     let result = TxBuilder::create(
         &mut ctx,
@@ -297,49 +227,28 @@ fn test_blended_gas_spend_evm_from_wasm() {
     };
     println!("Contract address: {:?}", address);
 
-    let mut data_section = vec![];
-    data_section.extend_from_slice(&SYSCALL_ID_CALL.0); // 0..32
-    data_section.extend_from_slice(address.as_slice()); // 32..
-    data_section.extend_from_slice(U256::ZERO.as_le_slice());
-    data_section.extend_from_slice(bytes!("45773e4e").to_vec().as_slice());
-
-    let code_section = instruction_set! {
-        // alloc and init memory
-        I32Const(1)
-        MemoryGrow
-        Drop
-        I32Const(0)
-        I32Const(0)
-        I32Const(data_section.len() as u32)
-        MemoryInit(0)
-        DataDrop(0)
-        // sys exec hash
-        ConsumeFuel(10u32)
-        I32Const(0) // hash32_ptr
-        I32Const(32) // input_ptr
-        I32Const(56) // input_len
-        I32Const(0) // fuel_ptr
-        I32Const(STATE_MAIN) // state
-        Call(SysFuncIdx::EXEC)
-        I32Const(0) // hash32_ptr
-        I32Const(32) // input_ptr
-        I32Const(56) // input_len
-        I32Const(0) // fuel_ptr
-        I32Const(STATE_MAIN) // state
-        Call(SysFuncIdx::EXEC)
-        // what's on the stack?
-        Drop
-        Drop
-        Return
-    };
-    ctx.add_rwasm_contract(
-        ACCOUNT3_ADDRESS,
-        RwasmModuleInner {
-            code_section,
-            data_section,
-            ..Default::default()
-        },
-    );
+    let call = [
+        &SYSCALL_ID_CALL.0[..], // 0..32
+        address.as_slice(),     // 32..
+        &[0; 32],               // no value
+        &bytes!("45773e4e")[..],
+    ]
+    .concat();
+    let call: String = call.iter().map(|byte| format!("\\{byte:02x}")).collect();
+    let caller = unmetered(&format!(
+        r#"(module
+            (import "fluentbase_v1preview" "_exec"
+                (func $exec (param i32 i32 i32 i32 i32) (result i32)))
+            (import "fluentbase_v1preview" "_charge_fuel" (func $charge_fuel (param i64)))
+            (memory (export "memory") 1)
+            (data (i32.const 0) "{call}")
+            (func $call
+                (drop (call $exec (i32.const 0) (i32.const 32) (i32.const 56)
+                    (i32.const 0) (i32.const {STATE_MAIN}))))
+            (func (export "main")
+                (call $charge_fuel (i64.const 10)) (call $call) (call $call)))"#
+    ));
+    ctx.add_rwasm_contract(ACCOUNT3_ADDRESS, caller);
     let result = TxBuilder::call(&mut ctx, ACCOUNT3_ADDRESS)
         .caller(address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266"))
         .gas_price(0)

@@ -147,12 +147,12 @@ fn leb128(mut n: u32) -> Vec<u8> {
     out
 }
 
-/// Number of `i64` locals that exactly fill the rWasm value-stack window of one frame.
+/// Number of `i64` locals that exactly fill the registers that all open frames have together.
 ///
-/// An `i64` local takes two slots. Since rwasm 0.6.0 the compiler rejects a function whose frame
-/// needs more than `N_MAX_STACK_SIZE` slots (`CompilationError::StackHeightExceeded`), so this is
-/// the largest locals count that still deploys.
-const MAX_I64_LOCALS_PER_FUNC: u32 = (rwasm::N_MAX_STACK_SIZE / 2) as u32;
+/// An `i64` local takes two of them. The compiler rejects a function whose frame needs more than
+/// `MAX_STACK_SLOTS` (`Error::TooManyRegisters`), so this is the largest locals count that still
+/// deploys.
+const MAX_I64_LOCALS_PER_FUNC: u32 = (rwasm::v2::MAX_STACK_SLOTS / 2) as u32;
 
 /// Build WASM module with N functions, each with `MAX_I64_LOCALS_PER_FUNC` i64 locals
 fn build_max_locals_module(num_funcs: u32) -> Vec<u8> {
@@ -198,12 +198,8 @@ fn build_max_locals_module(num_funcs: u32) -> Vec<u8> {
     wasm
 }
 
-/// A frame above the rWasm value-stack window is rejected when the contract is deployed.
-///
-/// The function declares 32767 `i64` locals, 65534 slots against the 8192-slot window. Before
-/// rwasm 0.6.0 such a module compiled and every call into it trapped with `StackOverflow`; the
-/// compiler now reports `StackHeightExceeded`, so the deployment fails instead of installing code
-/// that can never run.
+/// A frame that no call can open is rejected when the contract is deployed: the function declares
+/// 32767 `i64` locals, 65534 registers against the `MAX_STACK_SLOTS` of all open frames.
 #[test]
 fn test_locals_above_stack_window_fail_to_deploy() {
     let mut ctx = EvmTestingContext::default().with_full_genesis();

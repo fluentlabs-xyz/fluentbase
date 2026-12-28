@@ -587,7 +587,7 @@ fn reverted_transaction_should_not_commit_changes() {
 
 #[test]
 fn invoke_ust20_transfer_multiple_times() {
-    let mut ctx = EvmTestingContext::default().with_remote_genesis("v0.5.8");
+    let mut ctx = EvmTestingContext::default().with_full_genesis();
 
     let mut initial_settings = InitialSettings {
         token_name: "NaMe".into(),

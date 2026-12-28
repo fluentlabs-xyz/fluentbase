@@ -12,8 +12,8 @@ use fluentbase_revm::{fluent_cfg, RwasmBuilder, RwasmContext, RwasmHaltReason, R
 use fluentbase_runtime::{default_runtime_executor, RuntimeContext, RuntimeExecutor};
 use fluentbase_sdk::{
     bytes::BytesMut, calc_create_address, compile_wasm_to_rwasm, Address, BytecodeOrHash, Bytes,
-    ContextReader, ExitCode, GenesisContract, RwasmCompilationResult, SharedAPI,
-    SharedContextInputV1, PRECOMPILE_EVM_RUNTIME, STATE_MAIN, U256, WASM_SIG,
+    ContextReader, ExitCode, GenesisContract, SharedAPI, SharedContextInputV1,
+    PRECOMPILE_EVM_RUNTIME, STATE_MAIN, U256, WASM_SIG,
 };
 use revm::{
     context::{
@@ -27,7 +27,8 @@ use revm::{
     state::{Account, AccountInfo, Bytecode},
     DatabaseCommit, ExecuteCommitEvm, MainBuilder,
 };
-use rwasm::RwasmModule;
+use rwasm::v2::Module;
+use std::sync::Arc;
 
 #[allow(dead_code)]
 pub struct EvmTestingContext {
@@ -143,9 +144,7 @@ impl EvmTestingContext {
     // }
 
     pub fn add_wasm_contract(&mut self, address: Address, wasm_module: &[u8]) -> AccountInfo {
-        let RwasmCompilationResult { rwasm_module, .. } =
-            compile_wasm_to_rwasm(wasm_module).unwrap();
-        self.add_rwasm_contract(address, rwasm_module)
+        self.add_rwasm_contract(address, compile_wasm_to_rwasm(wasm_module).unwrap().bytes)
     }
 
     pub fn add_evm_contract<B: AsRef<[u8]>>(
@@ -168,27 +167,9 @@ impl EvmTestingContext {
         self.db.load_account(address).unwrap()
     }
 
-    pub fn add_rwasm_contract<I: Into<RwasmModule>>(
-        &mut self,
-        address: Address,
-        rwasm_module: I,
-    ) -> AccountInfo {
-        let rwasm_binary = {
-            let rwasm_module: RwasmModule = rwasm_module.into();
-            rwasm_module.serialize()
-        };
-        let mut info: AccountInfo = AccountInfo {
-            balance: U256::ZERO,
-            nonce: 0,
-            code_hash: keccak256(&rwasm_binary),
-            account_id: None,
-            code: None,
-        };
-        if !rwasm_binary.is_empty() {
-            info.code = Some(Bytecode::new_raw(rwasm_binary.into()));
-        }
-        self.db.insert_account_info(address, info.clone());
-        info
+    /// Puts the bytes of an rWasm module at `address`.
+    pub fn add_rwasm_contract(&mut self, address: Address, rwasm_binary: Vec<u8>) -> AccountInfo {
+        self.add_bytecode(address, rwasm_binary.into())
     }
 
     pub fn add_bytecode(&mut self, address: Address, bytecode: Bytes) -> AccountInfo {
@@ -828,11 +809,7 @@ pub fn run_with_default_context(wasm_binary: Vec<u8>, input_data: &[u8]) -> (Vec
     let rwasm_binary = if wasm_binary[0] == 0xef {
         wasm_binary
     } else {
-        compile_wasm_to_rwasm(&wasm_binary)
-            .unwrap()
-            .rwasm_module
-            .serialize()
-            .into()
+        compile_wasm_to_rwasm(&wasm_binary).unwrap().bytes
     };
     let context_input = {
         let shared_ctx = SharedContextInputV1 {
@@ -848,7 +825,7 @@ pub fn run_with_default_context(wasm_binary: Vec<u8>, input_data: &[u8]) -> (Vec
     let code_hash = keccak256(&rwasm_binary);
     let bytecode_or_hash = BytecodeOrHash::Bytecode {
         address: Address::ZERO,
-        bytecode: RwasmModule::new(&rwasm_binary).0,
+        bytecode: Arc::new(Module::decode(&rwasm_binary).unwrap()),
         hash: code_hash,
     };
     let ctx = RuntimeContext::default()

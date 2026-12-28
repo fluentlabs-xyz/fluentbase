@@ -3,9 +3,11 @@
 use crate::{update_account::upgrade_wasm_runtime_with, EvmTestingContextWithGenesis};
 use fluentbase_contracts::{FLUENTBASE_EXAMPLES_GREETING, FLUENTBASE_EXAMPLES_KECCAK};
 use fluentbase_genesis::GENESIS_CONTRACTS_BY_ADDRESS;
-use fluentbase_sdk::{compile_rwasm_maybe_system, compile_wasm_to_rwasm, Address, Bytes};
+use fluentbase_sdk::{
+    admit_rwasm_maybe_system, compile_rwasm_maybe_system, compile_wasm_to_rwasm, Address, Bytes,
+};
 use fluentbase_testing::EvmTestingContext;
-use rwasm::{RwasmModule, RwasmVersion};
+use rwasm::v2::Module;
 use std::{collections::BTreeSet, fs, path::Path};
 
 /// The bytes of releases of the compiler differ here: the tail call takes another room on the stack.
@@ -46,17 +48,18 @@ fn every_workspace_takes_one_revision_of_rwasm() {
 
 #[test]
 fn the_three_compilers_of_the_chain_write_what_this_one_does() {
-    let written_here = |raw: &[u8]| raw[2] == RwasmVersion::default() as u8;
     let mut of_the_genesis = 0;
     for (address, contract) in GENESIS_CONTRACTS_BY_ADDRESS.iter() {
         let raw = &contract.rwasm_bytecode;
         if !raw.starts_with(&[0xef, 0x52]) {
             continue;
         }
-        assert!(written_here(raw), "{}", contract.name);
-        let (module, _) = RwasmModule::new_checked(raw).unwrap();
-        let again = compile_rwasm_maybe_system(address, &module.hint_section).unwrap();
-        assert!(again.rwasm_module.serialize() == **raw, "{}", contract.name);
+        let name = contract.name;
+        let module = Module::decode(raw).expect(name);
+        assert_eq!(admit_rwasm_maybe_system(address, &module), Ok(()), "{name}");
+        let source = module.source().expect(name);
+        let again = compile_rwasm_maybe_system(address, source).expect(name);
+        assert!(again.bytes == **raw, "{name}");
         of_the_genesis += 1;
     }
     assert!(of_the_genesis > 5);
@@ -72,12 +75,14 @@ fn the_three_compilers_of_the_chain_write_what_this_one_does() {
         // it compares the bytes itself
         upgrade_wasm_runtime_with(&mut ctx, target, wasm.clone());
         let upgraded = ctx.get_code(target).unwrap().original_bytes();
-        assert!(written_here(&upgraded), "contract {number}, upgraded");
+        let upgraded = Module::decode(&upgraded).unwrap();
+        assert_eq!(upgraded.source(), Some(&wasm[..]), "contract {number}");
 
         let address = ctx.deploy_evm_tx(Address::ZERO, wasm.clone());
         let deployed = ctx.get_code(address).unwrap().original_bytes();
-        let expected = compile_wasm_to_rwasm(&wasm).unwrap().rwasm_module;
-        assert!(deployed == expected.serialize(), "contract {number}");
-        assert!(written_here(&deployed), "contract {number}, deployed");
+        let expected = compile_wasm_to_rwasm(&wasm).unwrap();
+        assert!(deployed == expected.bytes, "contract {number}");
+        // a contract that a user deploys carries its Wasm too
+        assert_eq!(expected.module.source(), Some(&wasm[..]));
     }
 }

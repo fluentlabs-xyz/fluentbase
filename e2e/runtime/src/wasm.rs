@@ -14,7 +14,7 @@ use fluentbase_sdk::{
 use fluentbase_testing::{EvmTestingContext, TxBuilder, TxResultExt};
 use hex_literal::hex;
 use revm::{bytecode::Bytecode, context::result::HaltReason};
-use rwasm::RwasmModule;
+use rwasm::v2::Module;
 use std::str::from_utf8_unchecked;
 
 #[test]
@@ -280,9 +280,11 @@ fn test_wasm_rwasm() {
     assert!(result.is_success());
 
     let output = result.output().unwrap_or_default();
-    let (module, _) = RwasmModule::new(&output);
-    assert!(module.code_section.len() > 0);
-    assert!(unsafe { from_utf8_unchecked(&module.data_section).contains("Hello, World") })
+    let module = Module::decode(&output).unwrap();
+    assert!(!module.functions().is_empty());
+    let text = b"Hello, World";
+    let mut segments = module.memory().data.iter();
+    assert!(segments.any(|segment| segment.bytes.windows(text.len()).any(|at| at == text)));
 }
 
 #[test]
