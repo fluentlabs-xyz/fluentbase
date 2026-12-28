@@ -194,6 +194,20 @@ jobs:
             --features "${{ matrix.features }}" \
             --locked
 
+      # a program that proves a block stops where a node makes an error of the frame
+      - name: Run revm tests (proving)
+        if: matrix.doctests
+        run: |
+          set -euxo pipefail
+          cargo nextest run --status-level fail --final-status-level fail \
+            --manifest-path=./Cargo.toml \
+            --package fluentbase-revm \
+            --release \
+            --no-default-features \
+            --features "${{ matrix.features }},proving" \
+            --no-fail-fast \
+            --locked
+
       - name: Run ethereum tests (evm-e2e)
         if: matrix.kind == 'evm-e2e'
         run: |
