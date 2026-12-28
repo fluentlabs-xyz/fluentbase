@@ -1,13 +1,13 @@
 //! Immutable code identity for already-admitted rWasm. Encoding checks are not Wasm admission.
-use fluentbase_types::{bincode, keccak256, Address, Bytes, B256, RWASM_MAX_CODE_SIZE};
-use rwasm::{RwasmModule, RwasmModuleInner};
+use fluentbase_types::{keccak256, Address, Bytes, B256};
+use rwasm::v2::{DecodeError, Error, Module};
 use std::{
     cell::RefCell,
     collections::{btree_map::Entry, BTreeMap},
     sync::{Arc, OnceLock},
 };
 
-type Decoded = Result<RwasmModule, VerifiedCodeError>;
+type Decoded = Result<Arc<Module>, VerifiedCodeError>;
 
 #[derive(Clone, Debug)]
 pub struct VerifiedCode {
@@ -20,10 +20,15 @@ pub struct VerifiedCode {
 pub enum VerifiedCodeError {
     HashMismatch,
     MalformedCode,
+    /// A module of this version of the stack form, which nothing runs any more.
+    StackForm(u8),
 }
 impl core::fmt::Display for VerifiedCodeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "verified code: {self:?}")
+        match self {
+            Self::StackForm(version) => Error::Decode(DecodeError::StackForm(*version)).fmt(f),
+            Self::HashMismatch | Self::MalformedCode => write!(f, "verified code: {self:?}"),
+        }
     }
 }
 impl std::error::Error for VerifiedCodeError {}
@@ -53,20 +58,21 @@ impl VerifiedCode {
     pub fn raw(&self) -> &Bytes {
         &self.raw
     }
-    /// The module of the code, decoded by the first call, with a bound on what it may allocate.
-    /// Bytes behind the module are ignored, as a node ignores them.
+    /// The module of the code, decoded by the first call.
     ///
     /// # Errors
     ///
-    /// When the bytes do not begin with a module. A node cannot run such code, so whoever wanted
-    /// to run it must end the run and not make a result of the error.
-    pub fn module(&self) -> Result<&RwasmModule, VerifiedCodeError> {
+    /// When the bytes are not one module and nothing else. A node cannot run such code, so whoever
+    /// wanted to run it must end the run and not make a result of the error.
+    pub fn module(&self) -> Result<&Arc<Module>, VerifiedCodeError> {
         let decode = || {
-            let limit = bincode::config::legacy().with_limit::<{ RWASM_MAX_CODE_SIZE * 16 }>();
-            let decoded = bincode::decode_from_slice::<RwasmModuleInner, _>(&self.raw, limit);
-            decoded
-                .map(|(module, _)| module.into())
-                .map_err(|_| VerifiedCodeError::MalformedCode)
+            let module = Module::decode(&self.raw).map_err(|error| match error {
+                Error::Decode(DecodeError::StackForm(version)) => {
+                    VerifiedCodeError::StackForm(version)
+                }
+                _ => VerifiedCodeError::MalformedCode,
+            })?;
+            Ok(Arc::new(module))
         };
         self.module
             .get_or_init(decode)
@@ -188,17 +194,19 @@ pub fn verified_code_for_raw(raw: &[u8]) -> Option<VerifiedCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::test_contract_module;
+    use fluentbase_types::RWASM_MAX_CODE_SIZE;
+
+    fn empty() -> Arc<Module> {
+        test_contract_module("(module)")
+    }
+
     #[test]
     fn legacy_executor_defaults_match_verified_execution() {
         use crate::{RuntimeContext, RuntimeExecutor};
         use fluentbase_types::{Address, BytecodeOrHash, STATE_MAIN};
-        let wasm = wat::parse_str("(module (func (export \"main\")))").unwrap();
-        let (module, _) = RwasmModule::compile(
-            rwasm::CompilationConfig::default().with_entrypoint_name("main".into()),
-            &wasm,
-        )
-        .unwrap();
-        let code = VerifiedCode::from_raw(module.serialize().into());
+        let module = test_contract_module("(module (func (export \"main\")))");
+        let code = VerifiedCode::from_raw(module.encode().into());
         let context = RuntimeContext::default()
             .with_call_depth(1)
             .with_state(STATE_MAIN)
@@ -232,8 +240,8 @@ mod tests {
     }
     #[test]
     fn code_is_decoded_once_for_all_its_clones_and_as_a_node_does() {
-        let module = RwasmModule::empty();
-        let raw = module.serialize();
+        let module = empty();
+        let raw = module.encode();
         let code = VerifiedCode::from_raw(raw.clone().into());
         assert!(
             code.module.get().is_none(),
@@ -243,15 +251,8 @@ mod tests {
         assert_eq!(clone.module(), Ok(&module));
         assert_eq!(code.module.get(), Some(&Ok(module.clone())));
 
-        let trailing: Bytes = [&raw[..], &[0]].concat().into();
-        let hash = keccak256(&trailing);
-        let trailing = VerifiedCode::new(trailing, hash).unwrap();
-        assert_eq!(trailing.module(), Ok(&module));
-
-        // Hostile section lengths are rejected before allocating their requested extent.
-        let mut hostile = raw.clone();
-        hostile[3..11].copy_from_slice(&u64::MAX.to_le_bytes());
-        for bytes in [b"bad".to_vec(), raw[..raw.len() - 1].to_vec(), hostile] {
+        let trailing = [&raw[..], &[0]].concat();
+        for bytes in [b"bad".to_vec(), raw[..raw.len() - 1].to_vec(), trailing] {
             let code = VerifiedCode::from_raw(bytes.into());
             assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
             assert_eq!(code.module(), Err(VerifiedCodeError::MalformedCode));
@@ -275,21 +276,27 @@ mod tests {
                 });
             },
         ];
-        let code = VerifiedCode::from_raw(Bytes::from_static(b"bad"));
-        for run in runs {
-            let end = std::panic::catch_unwind(|| run(&code)).expect_err("a result");
-            assert_eq!(
-                end.downcast_ref::<String>(),
-                Some(&format!(
-                    "code {}: verified code: MalformedCode",
-                    code.hash()
-                ))
-            );
+        let codes = [
+            (&b"bad"[..], "verified code: MalformedCode"),
+            (
+                &[0xef, 0x52, 1],
+                "a module of the stack form, version 1; deploy it again",
+            ),
+        ];
+        for (raw, why) in codes {
+            let code = VerifiedCode::from_raw(Bytes::from_static(raw));
+            for run in runs {
+                let end = std::panic::catch_unwind(|| run(&code)).expect_err("a result");
+                assert_eq!(
+                    end.downcast_ref::<String>(),
+                    Some(&format!("code {}: {why}", code.hash()))
+                );
+            }
         }
     }
     #[test]
     fn exact_identity_and_scopes() {
-        let raw: Bytes = RwasmModule::empty().serialize().into();
+        let raw: Bytes = empty().encode().into();
         let code = VerifiedCode::from_raw(raw.clone());
         assert_eq!(code.hash(), keccak256(&raw));
         assert_eq!(
@@ -311,7 +318,7 @@ mod tests {
     }
     #[test]
     fn codes_come_and_go_within_their_scope() {
-        let raw: Bytes = RwasmModule::empty().serialize().into();
+        let raw: Bytes = empty().encode().into();
         let code = VerifiedCode::from_raw(raw.clone());
         let known = KnownCode {
             length: raw.len(),
@@ -348,7 +355,7 @@ mod tests {
     /// Another code may come to lie where a handle that the catalogue does not hold has been.
     #[test]
     fn a_second_handle_of_a_code_leaves_nothing_in_the_catalogue() {
-        let raw = RwasmModule::empty().serialize();
+        let raw = empty().encode();
         let first = VerifiedCode::from_raw(raw.clone().into());
         with_verified_codes(core::slice::from_ref(&first), || {
             let second: Bytes = raw.into();
@@ -359,10 +366,15 @@ mod tests {
     }
     #[test]
     fn a_code_of_any_length_has_a_handle() {
-        let mut raw = RwasmModule::empty().serialize();
-        raw.resize(RWASM_MAX_CODE_SIZE + 1, 0);
+        let zeros = "\\00".repeat(RWASM_MAX_CODE_SIZE);
+        let module = test_contract_module(&format!(
+            r#"(module (memory {}) (data (i32.const 0) "{zeros}"))"#,
+            RWASM_MAX_CODE_SIZE.div_ceil(65536)
+        ));
+        let raw = module.encode();
+        assert!(raw.len() > RWASM_MAX_CODE_SIZE);
         let hash = keccak256(&raw);
         let code = VerifiedCode::new(raw.into(), hash).unwrap();
-        assert_eq!(code.module(), Ok(&RwasmModule::empty()));
+        assert_eq!(code.module(), Ok(&module));
     }
 }

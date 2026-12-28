@@ -5,13 +5,13 @@
 
 A minimal execution environment for running rWASM smart contracts in Fluentbase. It wires the rWASM engine with
 Fluentbase host syscalls, provides deterministic fuel (gas) accounting, supports resumable execution, and caches
-compiled modules.
+decoded modules.
 
 What this crate is (in short):
 
 - Host surface for contracts compiled to rWASM (syscall dispatch, crypto/hashing, IO).
 - A small executor API to run or resume contracts with precise fuel control.
-- A module factory with per-code-hash caches (and optional Wasmtime artifacts) to reduce cold-start costs.
+- A module factory with a per-code-hash cache of decoded modules.
 
 Core concepts
 
@@ -19,8 +19,9 @@ Core concepts
   run with fuel metering disabled for proof or special flows.
 - RuntimeExecutor: Trait providing execute and resume. default_runtime_executor() returns the default executor used by
   the project.
-- ExecutionMode: Internal enum for concrete engines. Strategy and Rwasm are available; Wasmtime is available behind the
-  wasmtime feature.
+- ExecutionMode: Internal enum of the two ways a module runs. Contract: an instance for each call, on the interpreter.
+  System: a runtime of the chain, whose instance is kept from call to call, on the interpreter or, behind the wasmtime
+  feature, on Wasmtime.
 - Syscall handler: Central dispatcher mapping SysFuncIdx to handlers for IO, hashing, curves, bigint, and control (exit,
   exec, resume, fuel).
 - ModuleFactory: Global, lazy-initialized cache of rWASM modules keyed by code hash. Provides warmup hooks.
@@ -68,14 +69,14 @@ Module caching and warmup
 
 - ModuleFactory::get_module_or_init caches rWASM modules by code hash: supplied bytecode is inserted on first use, and
   a hash-only lookup resolves only while that module is resident. RuntimeExecutor::warmup pre-populates the cache.
-- System runtimes are compiled once per thread and reused across calls (SystemRuntime::COMPILED_RUNTIMES), keyed by
-  code hash and compilation-config fingerprint. An abnormal exit drops the cached instance and keeps its compiled
-  definition, so the next call instantiates without compiling; SystemRuntime::reset_cached_runtimes drops both.
+- System runtimes are prepared once per thread and reused across calls, keyed by code hash and address. An abnormal
+  exit drops the cached instance and keeps the program, so the next call instantiates without compiling;
+  SystemRuntime::reset_cached_runtimes drops both.
 
 Feature flags
 
 - std (default): Enables std dependencies in this crate and transitively in rwasm and fluentbase-types.
-- wasmtime: Enables an alternative engine for debugging/profiling, plus compiled-artifact caching.
+- wasmtime: Runs the system runtimes on Wasmtime, from the source Wasm that their modules carry.
 - inter-process-lock: Enables an fs2-based lock used by certain wasmtime paths.
 - global-executor: Enables optional global executor helpers (not fully tested).
 - debug-print, rwasm: Internal toggles.
@@ -84,8 +85,7 @@ Notes
 
 - This crate intentionally does not define storage/account models; it focuses on execution, fuel, and host syscalls.
   Integrators plug their own state layers above this runtime.
-- For debugging and developer ergonomics, enable the wasmtime feature; for proofs/no_std environments, disable default
-  features and build accordingly.
+- For proofs/no_std environments, disable default features and build accordingly.
 
 Part of the Fluentbase project: https://github.com/fluentlabs-xyz/fluentbase
 
@@ -102,7 +102,7 @@ compatible. See [root execution sessions](../../docs/11-root-execution-sessions.
 
 `VerifiedCode::new(raw, expected_hash)` checks the exact raw Keccak identity, whatever the length;
 `from_raw` computes that identity when building a witness catalogue. Handles retain immutable raw
-bytes and decode them once, within a bound, when `module` is first asked for. They do not establish
+bytes and decode them once, when `module` is first asked for. They do not establish
 that the bytes decode, nor Wasm admission, nor grant system runtime/address privileges. Existing chain admission and journal routing remain required.
 
 `RuntimeExecutor::execute_verified` and `warmup_verified` have default implementations forwarding

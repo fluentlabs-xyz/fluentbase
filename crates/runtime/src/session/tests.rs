@@ -2,15 +2,7 @@ use super::*;
 use std::convert::Infallible;
 
 fn code(wat: &str) -> (B256, Bytes) {
-    let wasm = wat::parse_str(wat).unwrap();
-    let (module, _) = RwasmModule::compile(
-        rwasm::CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(import_linker_v1_preview()),
-        &wasm,
-    )
-    .unwrap();
-    let raw: Bytes = module.serialize().into();
+    let raw: Bytes = crate::runtime::test_contract_module(wat).encode().into();
     (keccak256(&raw), raw)
 }
 
@@ -32,7 +24,11 @@ fn escaped(bytes: &[u8]) -> String {
 }
 
 fn application(target: B256, body: &str) -> (B256, Bytes) {
-    code(&format!(
+    code(&application_wat(target, body))
+}
+
+fn application_wat(target: B256, body: &str) -> String {
+    format!(
         r#"(module
         (import "fluentbase_v1preview" "_exec" (func $exec (param i32 i32 i32 i32 i32) (result i32)))
         (import "fluentbase_v1preview" "_resume" (func $resume (param i32 i32 i32 i32 i32) (result i32)))
@@ -42,7 +38,7 @@ fn application(target: B256, body: &str) -> (B256, Bytes) {
         (data (i32.const 0) "{}")
         (func (export "main") {body}))"#,
         escaped(target.as_slice())
-    ))
+    )
 }
 
 fn invoke() -> String {
@@ -134,9 +130,16 @@ fn hostile_reply_budget_and_continuation_id_are_rejected() {
 
 #[test]
 fn input_bounds_are_checked_before_allocating_the_requested_buffer() {
-    let (hash, raw) = application(B256::repeat_byte(0x73), &format!(
+    let wat = application_wat(B256::repeat_byte(0x73), &format!(
         "i32.const 0 i32.const 65530 i32.const 2147483647 i32.const 0 i32.const {STATE_MAIN} call $exec drop"
     ));
+    // a deployed contract pays for the length that it names, and could not pay for this one
+    let wasm = wat::parse_str(wat).unwrap();
+    let raw: Bytes = fluentbase_types::compile_rwasm_maybe_system(&Address::ZERO, &wasm)
+        .unwrap()
+        .bytes
+        .into();
+    let hash = keccak256(&raw);
     let mut resolve = |_: B256| Ok::<_, Infallible>(Some(raw.clone()));
     assert!(matches!(
         RootExecutionSession::new().start(&mut resolve, hash, Bytes::new(), 100_000, STATE_MAIN),
@@ -290,7 +293,7 @@ fn missing_mismatched_and_malformed_preimages_fail_closed() {
 #[test]
 fn new_session_does_not_consume_or_reset_legacy_continuations() {
     let (hash, raw) = application(B256::repeat_byte(0x75), &format!("{} drop", invoke()));
-    let (module, _) = RwasmModule::new_checked(&raw).unwrap();
+    let module = Arc::new(Module::decode(&raw).unwrap());
     let mut legacy = crate::default_runtime_executor();
     legacy.reset_call_id_counter();
     let old = legacy.execute(
@@ -320,7 +323,7 @@ fn legacy_and_session_paths_have_identical_output_and_fuel() {
         "{} drop i32.const 64 i32.const 0 i32.const 1 call $read i32.const 64 i32.const 1 call $write", invoke()));
     let mut legacy = crate::default_runtime_executor();
     legacy.reset_call_id_counter();
-    let (module, _) = RwasmModule::new_checked(&raw).unwrap();
+    let module = Arc::new(Module::decode(&raw).unwrap());
     let before = legacy.execute(
         BytecodeOrHash::Bytecode {
             bytecode: module,

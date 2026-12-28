@@ -210,10 +210,12 @@ pub(crate) fn syscall_tower_fp2_add_sub_mul_impl<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::executor::{RuntimeExecutor, RuntimeFactoryExecutor};
-    use fluentbase_types::{import_linker_v1_preview, Address, BytecodeOrHash, B256};
+    use crate::{
+        executor::{RuntimeExecutor, RuntimeFactoryExecutor},
+        runtime::test_contract_module,
+    };
+    use fluentbase_types::{Address, BytecodeOrHash, B256};
     use rand::Rng;
-    use rwasm::{CompilationConfig, RwasmModule};
     use std::str::FromStr;
 
     /// Drives the real `_tower_fp2_bn254_add` import from a guest whose four limbs live in
@@ -224,7 +226,7 @@ mod tests {
     /// its pointer, not at `a_c0 + 32`.
     #[test]
     fn guest_fp2_add_reads_and_writes_each_limb_through_its_own_pointer() {
-        let wasm = wat::parse_str(
+        let module = test_contract_module(
             r#"(module
                 (import "fluentbase_v1preview" "_tower_fp2_bn254_add"
                     (func $add (param i32 i32 i32 i32)))
@@ -241,13 +243,8 @@ mod tests {
                     i32.const 0 i32.const 32 call $write
                     i32.const 96 i32.const 32 call $write
                     i32.const 32 i32.const 4 call $write))"#,
-        )
-        .unwrap();
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
-        let config = CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(executor.import_linker.clone());
-        let (module, _) = RwasmModule::compile(config, &wasm).unwrap();
+        );
+        let mut executor = RuntimeFactoryExecutor::new();
         let result = executor.execute(
             BytecodeOrHash::Bytecode {
                 bytecode: module,

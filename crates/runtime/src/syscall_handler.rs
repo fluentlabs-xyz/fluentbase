@@ -1,6 +1,6 @@
 use crate::RuntimeContext;
 use fluentbase_types::{ExitCode, SysFuncIdx};
-use rwasm::{StoreTr, TrapCode, TypedCaller, Value};
+use rwasm::{v2::HostCaller, StoreTr, TrapCode, Value};
 
 mod edwards;
 pub use edwards::*;
@@ -15,9 +15,30 @@ pub use weierstrass::*;
 mod tower;
 pub use tower::*;
 
-/// Routes a syscall identified by func_idx to the corresponding runtime instruction handler.
+/// The host of rWasm's interpreter: routes a syscall identified by func_idx to the corresponding
+/// runtime instruction handler.
 pub(crate) fn runtime_syscall_handler(
-    caller: &mut TypedCaller<RuntimeContext>,
+    caller: &mut HostCaller<'_, RuntimeContext>,
+    func_idx: u32,
+    params: &[Value],
+    result: &mut [Value],
+) -> Result<(), TrapCode> {
+    route_syscall(caller, func_idx, params, result)
+}
+
+/// [`runtime_syscall_handler`] as the host of Wasmtime.
+#[cfg(feature = "wasmtime")]
+pub(crate) fn wasmtime_syscall_handler(
+    caller: &mut rwasm::TypedCaller<RuntimeContext>,
+    func_idx: u32,
+    params: &[Value],
+    result: &mut [Value],
+) -> Result<(), TrapCode> {
+    route_syscall(caller, func_idx, params, result)
+}
+
+fn route_syscall(
+    caller: &mut impl StoreTr<RuntimeContext>,
     func_idx: u32,
     params: &[Value],
     result: &mut [Value],
@@ -29,7 +50,7 @@ pub(crate) fn runtime_syscall_handler(
 #[rustfmt::skip]
 /// Dispatches a system function index to its corresponding syscall handler.
 ///
-/// This is the central runtime syscall dispatcher used by runtime_syscall_handler.
+/// This is the central runtime syscall dispatcher, whatever runs the module.
 /// It routes the call based on SysFuncIdx without performing additional validation.
 pub fn invoke_runtime_handler(
     caller: &mut impl StoreTr<RuntimeContext>,

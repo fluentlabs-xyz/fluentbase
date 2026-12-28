@@ -93,9 +93,8 @@ pub fn syscall_resume_impl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::executor::RuntimeFactoryExecutor;
-    use fluentbase_types::{import_linker_v1_preview, keccak256, Address, BytecodeOrHash};
-    use rwasm::{CompilationConfig, RwasmModule};
+    use crate::{executor::RuntimeFactoryExecutor, runtime::test_contract_module};
+    use fluentbase_types::{keccak256, Address, BytecodeOrHash};
 
     #[test]
     fn resume_checks_call_depth_before_guest_memory() {
@@ -103,7 +102,7 @@ mod tests {
         [(-1, 1, 0), (0, -1, 0), (0, 0, -1)]
             .into_iter()
             .for_each(|(return_data_ptr, return_data_len, fuel16_ptr)| {
-                let wasm = wat::parse_str(format!(
+                let source = format!(
                     r#"(module
                         (import "fluentbase_v1preview" "_resume"
                             (func $resume (param i32 i32 i32 i32 i32) (result i32)))
@@ -116,20 +115,15 @@ mod tests {
                             i32.const {fuel16_ptr}
                             call $resume
                             drop))"#
-                ))
-                .unwrap();
-                let import_linker = import_linker_v1_preview();
-                let config = CompilationConfig::default()
-                    .with_entrypoint_name("main".into())
-                    .with_import_linker(import_linker.clone());
-                let (module, _) = RwasmModule::compile(config, &wasm).unwrap();
-                let mut executor = RuntimeFactoryExecutor::new(import_linker);
+                );
+                let module = test_contract_module(&source);
+                let mut executor = RuntimeFactoryExecutor::new();
 
                 [0, 1, 1024].into_iter().for_each(|call_depth| {
                     let result = executor.execute(
                         BytecodeOrHash::Bytecode {
                             bytecode: module.clone(),
-                            hash: keccak256(&wasm),
+                            hash: keccak256(&source),
                             address: Address::ZERO,
                         },
                         RuntimeContext::default()

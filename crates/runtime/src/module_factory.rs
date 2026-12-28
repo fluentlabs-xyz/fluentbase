@@ -1,6 +1,6 @@
 use crate::metrics;
 use fluentbase_types::{BytecodeOrHash, B256};
-use rwasm::RwasmModule;
+use rwasm::v2::Module;
 use schnellru::{Limiter, LruMap};
 use std::{
     marker::PhantomData,
@@ -52,7 +52,7 @@ impl ModuleFactory {
     /// property of the input, so the caller must fail the execution as a host fault rather than
     /// as a contract revert. Nothing in here panics: this lock is shared by every execution
     /// thread, and a panic while holding it would poison it for all of them.
-    pub fn get_module_or_init(&mut self, bytecode_or_hash: BytecodeOrHash) -> Option<RwasmModule> {
+    pub fn get_module_or_init(&mut self, bytecode_or_hash: BytecodeOrHash) -> Option<Arc<Module>> {
         let mut ctx = self.lock_cache();
         let code_hash = bytecode_or_hash.code_hash();
         if let Some(entry) = ctx.cached_modules.get(&code_hash) {
@@ -86,7 +86,7 @@ impl ModuleFactory {
 }
 
 struct ModuleFactoryInner {
-    pub cached_modules: LruMap<B256, RwasmModule, ModuleMemoryLimiter<RwasmModule>>,
+    pub cached_modules: LruMap<B256, Arc<Module>, ModuleMemoryLimiter<Arc<Module>>>,
 }
 
 /// Maximum memory for module cache: 1 GB
@@ -99,7 +99,7 @@ pub const CACHED_MODULES_SIZE_LIMIT: usize = 1024 * 1024 * 1024;
 impl ModuleFactoryInner {
     fn with_size_limit(max_bytes: usize) -> Self {
         Self {
-            cached_modules: LruMap::new(ModuleMemoryLimiter::<RwasmModule>::new(max_bytes)),
+            cached_modules: LruMap::new(ModuleMemoryLimiter::<Arc<Module>>::new(max_bytes)),
         }
     }
 }
@@ -119,16 +119,10 @@ pub trait SizeEstimator {
     fn estimate_size(&self) -> usize;
 }
 
-impl SizeEstimator for RwasmModule {
+impl SizeEstimator for Arc<Module> {
     #[inline]
     fn estimate_size(&self) -> usize {
-        const OPCODE_SIZE: usize = 8;
-        const U32_SIZE: usize = 4;
-
-        self.code_section.len() * OPCODE_SIZE
-            + self.hint_section.len()
-            + self.data_section.len()
-            + self.elem_section.len() * U32_SIZE
+        size_of::<Module>() + self.heap_size()
     }
 }
 
@@ -269,21 +263,16 @@ impl<V: SizeEstimator> Limiter<B256, V> for ModuleMemoryLimiter<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rwasm::{InstructionSet, RwasmModuleInner};
 
     // ==================== Test Helpers ====================
 
-    /// Creates a module with specified hint_section size.
-    fn module(hint_size: usize) -> RwasmModule {
-        RwasmModuleInner {
-            code_section: InstructionSet::default(),
-            hint_section: vec![0u8; hint_size],
-            data_section: vec![],
-            elem_section: vec![],
-            source_pc: 0,
-            ..Default::default()
+    /// A cached value of a given size.
+    struct Item(usize);
+
+    impl SizeEstimator for Item {
+        fn estimate_size(&self) -> usize {
+            self.0
         }
-        .into()
     }
 
     /// Creates a deterministic B256 key from a u16 id.
@@ -301,7 +290,7 @@ mod tests {
         key(id)
     }
 
-    fn new_cache(max_bytes: usize) -> LruMap<B256, RwasmModule, ModuleMemoryLimiter<RwasmModule>> {
+    fn new_cache(max_bytes: usize) -> LruMap<B256, Item, ModuleMemoryLimiter<Item>> {
         LruMap::with_seed(ModuleMemoryLimiter::new(max_bytes), TEST_SEED)
     }
 
@@ -311,7 +300,7 @@ mod tests {
     fn insert_and_retrieve() {
         let mut cache = new_cache(1000);
 
-        cache.insert(cache_key(1), module(100));
+        cache.insert(cache_key(1), Item(100));
 
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.limiter().current_bytes(), 100);
@@ -322,7 +311,7 @@ mod tests {
     fn remove_updates_tracking() {
         let mut cache = new_cache(1000);
 
-        cache.insert(cache_key(1), module(100));
+        cache.insert(cache_key(1), Item(100));
         cache.remove(&cache_key(1));
 
         assert_eq!(cache.len(), 0);
@@ -333,8 +322,8 @@ mod tests {
     fn clear_resets_tracking() {
         let mut cache = new_cache(1000);
 
-        cache.insert(cache_key(1), module(100));
-        cache.insert(cache_key(2), module(200));
+        cache.insert(cache_key(1), Item(100));
+        cache.insert(cache_key(2), Item(200));
         cache.clear();
 
         assert_eq!(cache.len(), 0);
@@ -348,7 +337,7 @@ mod tests {
         let mut cache = new_cache(500); // 5 × 100 bytes
 
         for i in 0..10u16 {
-            cache.insert(cache_key(i), module(100));
+            cache.insert(cache_key(i), Item(100));
         }
 
         assert_eq!(cache.len(), 5);
@@ -370,15 +359,15 @@ mod tests {
     fn access_promotes_entry() {
         let mut cache = new_cache(300); // 3 × 100 bytes
 
-        cache.insert(cache_key(0), module(100));
-        cache.insert(cache_key(1), module(100));
-        cache.insert(cache_key(2), module(100));
+        cache.insert(cache_key(0), Item(100));
+        cache.insert(cache_key(1), Item(100));
+        cache.insert(cache_key(2), Item(100));
 
         // Promote key(0) to MRU
         let _ = cache.get(&cache_key(0));
 
         // Insert key(3) → evicts LRU (key(1))
-        cache.insert(cache_key(3), module(100));
+        cache.insert(cache_key(3), Item(100));
 
         assert!(
             cache.get(&cache_key(0)).is_some(),
@@ -395,12 +384,12 @@ mod tests {
     fn replacement_triggers_eviction_not_removal() {
         let mut cache = new_cache(300); // 3 × 100 bytes
 
-        cache.insert(cache_key(1), module(100));
-        cache.insert(cache_key(2), module(100));
-        cache.insert(cache_key(3), module(100));
+        cache.insert(cache_key(1), Item(100));
+        cache.insert(cache_key(2), Item(100));
+        cache.insert(cache_key(3), Item(100));
 
         // Replace key(2): 100 → 150, total 350 → evicts key(1)
-        cache.insert(cache_key(2), module(150));
+        cache.insert(cache_key(2), Item(150));
 
         assert!(
             cache.get(&cache_key(2)).is_some(),
@@ -416,8 +405,8 @@ mod tests {
     fn replacement_with_smaller_value() {
         let mut cache = new_cache(200);
 
-        cache.insert(cache_key(1), module(150));
-        cache.insert(cache_key(1), module(50));
+        cache.insert(cache_key(1), Item(150));
+        cache.insert(cache_key(1), Item(50));
 
         assert_eq!(cache.limiter().current_bytes(), 50);
         assert_eq!(cache.limiter().available_bytes(), 150);
@@ -429,7 +418,7 @@ mod tests {
     fn rejects_oversized_item() {
         let mut cache = new_cache(100);
 
-        let inserted = cache.insert(cache_key(1), module(101));
+        let inserted = cache.insert(cache_key(1), Item(101));
 
         assert!(!inserted);
         assert_eq!(cache.len(), 0);
@@ -440,7 +429,7 @@ mod tests {
     fn rejects_zero_size_item() {
         let mut cache = new_cache(100);
 
-        let inserted = cache.insert(cache_key(1), module(0));
+        let inserted = cache.insert(cache_key(1), Item(0));
 
         assert!(!inserted);
         assert_eq!(cache.len(), 0);
@@ -450,8 +439,8 @@ mod tests {
     fn replacement_with_oversized_removes_entry() {
         let mut cache = new_cache(100);
 
-        cache.insert(cache_key(1), module(50));
-        cache.insert(cache_key(1), module(101));
+        cache.insert(cache_key(1), Item(50));
+        cache.insert(cache_key(1), Item(101));
 
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.limiter().current_bytes(), 0);
@@ -461,8 +450,8 @@ mod tests {
     fn replacement_with_zero_size_removes_entry() {
         let mut cache = new_cache(100);
 
-        cache.insert(cache_key(1), module(50));
-        cache.insert(cache_key(1), module(0));
+        cache.insert(cache_key(1), Item(50));
+        cache.insert(cache_key(1), Item(0));
 
         assert_eq!(cache.len(), 0);
         assert_eq!(cache.limiter().current_bytes(), 0);
@@ -473,7 +462,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "max_bytes must be greater than 0")]
     fn panics_on_zero_max_bytes() {
-        ModuleMemoryLimiter::<RwasmModule>::new(0);
+        ModuleMemoryLimiter::<Item>::new(0);
     }
 
     // ==================== Edge Cases ====================
@@ -482,7 +471,7 @@ mod tests {
     fn exact_capacity_fit() {
         let mut cache = new_cache(100);
 
-        let inserted = cache.insert(cache_key(1), module(100));
+        let inserted = cache.insert(cache_key(1), Item(100));
 
         assert!(inserted);
         assert_eq!(cache.len(), 1);
@@ -495,12 +484,12 @@ mod tests {
         let mut cache = new_cache(400); // 4 × 100 bytes
 
         for i in 0..4u16 {
-            cache.insert(cache_key(i), module(100));
+            cache.insert(cache_key(i), Item(100));
         }
         assert_eq!(cache.len(), 4);
 
         // Insert 250 bytes → evicts 3 items to fit
-        cache.insert(cache_key(10), module(250));
+        cache.insert(cache_key(10), Item(250));
 
         assert_eq!(cache.len(), 2);
         assert!(cache.limiter().current_bytes() <= 400);
@@ -512,7 +501,7 @@ mod tests {
         let mut cache = new_cache(100_000);
 
         for i in 0..500u16 {
-            cache.insert(cache_key(i), module(100));
+            cache.insert(cache_key(i), Item(100));
         }
 
         assert_eq!(cache.len(), 500);
@@ -526,17 +515,26 @@ mod tests {
 
     // ==================== Factory Lookups ====================
 
-    fn bytecode(id: u16, hint_size: usize) -> BytecodeOrHash {
+    fn module() -> Arc<Module> {
+        crate::runtime::test_contract_module_with_memory(1)
+    }
+
+    fn bytecode(id: u16) -> BytecodeOrHash {
         BytecodeOrHash::Bytecode {
-            bytecode: module(hint_size),
+            bytecode: module(),
             hash: key(id),
             address: fluentbase_types::Address::repeat_byte(id as u8),
         }
     }
 
+    /// A factory with room for `modules` of those that [`bytecode`] gives.
+    fn factory_for(modules: usize) -> ModuleFactory {
+        ModuleFactory::isolated(modules * module().estimate_size())
+    }
+
     #[test]
     fn hash_lookup_without_warmup_misses_instead_of_panicking() {
-        let mut factory = ModuleFactory::isolated(1000);
+        let mut factory = factory_for(10);
 
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(key(1)))
@@ -545,9 +543,9 @@ mod tests {
 
     #[test]
     fn hash_lookup_after_warmup_hits() {
-        let mut factory = ModuleFactory::isolated(1000);
+        let mut factory = factory_for(10);
 
-        assert!(factory.get_module_or_init(bytecode(1, 100)).is_some());
+        assert!(factory.get_module_or_init(bytecode(1)).is_some());
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(key(1)))
             .is_some());
@@ -556,9 +554,9 @@ mod tests {
     #[test]
     fn hash_lookup_after_eviction_misses_until_rewarmed() {
         // Room for a single module: warming the second evicts the first.
-        let mut factory = ModuleFactory::isolated(100);
-        factory.get_module_or_init(bytecode(1, 100));
-        factory.get_module_or_init(bytecode(2, 100));
+        let mut factory = factory_for(1);
+        factory.get_module_or_init(bytecode(1));
+        factory.get_module_or_init(bytecode(2));
 
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(key(1)))
@@ -568,7 +566,7 @@ mod tests {
             .is_some());
 
         // Re-warming with bytecode restores the hash path.
-        factory.get_module_or_init(bytecode(1, 100));
+        factory.get_module_or_init(bytecode(1));
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(key(1)))
             .is_some());
@@ -578,23 +576,26 @@ mod tests {
     /// not get a second entry and a hash-only lookup needs no address to find it.
     #[test]
     fn same_code_hash_at_two_addresses_shares_one_entry() {
-        let mut factory = ModuleFactory::isolated(1000);
+        let mut factory = factory_for(10);
         let code_hash = key(42);
 
         for address_byte in [0xaa, 0xbb] {
             let cached = factory
                 .get_module_or_init(BytecodeOrHash::Bytecode {
-                    bytecode: module(100),
+                    bytecode: module(),
                     hash: code_hash,
                     address: fluentbase_types::Address::repeat_byte(address_byte),
                 })
                 .unwrap();
-            assert_eq!(cached.hint_section.len(), 100);
+            assert_eq!(cached, module());
         }
 
         let ctx = factory.inner.lock().unwrap();
         assert_eq!(ctx.cached_modules.len(), 1);
-        assert_eq!(ctx.cached_modules.limiter().current_bytes(), 100);
+        assert_eq!(
+            ctx.cached_modules.limiter().current_bytes(),
+            module().estimate_size()
+        );
         drop(ctx);
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(code_hash))
@@ -605,20 +606,21 @@ mod tests {
     /// hashes the process has ever executed.
     #[test]
     fn cache_footprint_follows_residency_under_deployment_churn() {
-        let mut factory = ModuleFactory::isolated(500);
+        let mut factory = factory_for(5);
+        let room = 5 * module().estimate_size();
 
         for id in 0..1000u16 {
-            factory.get_module_or_init(bytecode(id, 100));
+            factory.get_module_or_init(bytecode(id));
             let ctx = factory.inner.lock().unwrap();
             assert!(ctx.cached_modules.len() <= 5, "deployment {id}");
-            assert!(ctx.cached_modules.limiter().current_bytes() <= 500);
+            assert!(ctx.cached_modules.limiter().current_bytes() <= room);
         }
     }
 
     #[test]
     fn poisoned_lock_is_recovered_by_discarding_the_cache() {
-        let mut factory = ModuleFactory::isolated(1000);
-        factory.get_module_or_init(bytecode(1, 100));
+        let mut factory = factory_for(10);
+        factory.get_module_or_init(bytecode(1));
 
         // Poison the lock the way a panicking execution thread would: unwind while holding it.
         let inner = factory.inner.clone();
@@ -635,7 +637,7 @@ mod tests {
         assert!(!inner.is_poisoned(), "recovery must clear the poison flag");
 
         // Re-warming works and is not thrown away on the next lock.
-        assert!(factory.get_module_or_init(bytecode(1, 100)).is_some());
+        assert!(factory.get_module_or_init(bytecode(1)).is_some());
         assert!(factory
             .get_module_or_init(BytecodeOrHash::Hash(key(1)))
             .is_some());

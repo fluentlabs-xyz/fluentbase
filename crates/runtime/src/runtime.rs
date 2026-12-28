@@ -9,15 +9,40 @@
 //! union with identical operational semantics.
 
 use crate::RuntimeContext;
-use rwasm::TrapCode;
+use rwasm::{
+    v2::{Error, Outcome},
+    TrapCode,
+};
 
 mod contract_runtime;
-#[cfg(test)]
-pub(crate) use contract_runtime::test_contract_module_with_memory;
 pub use contract_runtime::ContractRuntime;
+#[cfg(test)]
+pub(crate) use contract_runtime::{test_contract_module, test_contract_module_with_memory};
 
 mod system_runtime;
-pub use system_runtime::{validate_system_runtime, SystemRuntime};
+pub use system_runtime::SystemRuntime;
+
+/// The result of a run as the executor accounts for it.
+///
+/// A pause is [`Outcome::Paused`] alone: a module can hold a trap with the code
+/// [`TrapCode::InterruptionCalled`], and that ends the run as any other trap does.
+fn run_result(result: Result<Outcome, Error>) -> Result<Outcome, TrapCode> {
+    match result {
+        Ok(outcome) => Ok(outcome),
+        // `_exit` has put the code into the context
+        Err(Error::Trap(TrapCode::ExecutionHalted)) => Ok(Outcome::Ended),
+        Err(error) => Err(trap_of(error)),
+    }
+}
+
+/// The trap that a run or an instantiation ended with. The host names an entry that the module has
+/// and gives it what it takes, so nothing else can fail there.
+fn trap_of(error: Error) -> TrapCode {
+    match error {
+        Error::Trap(code) | Error::Instantiation { code, .. } => code,
+        _ => TrapCode::IllegalOpcode,
+    }
+}
 
 /// Represents the active execution mode.
 ///
@@ -43,12 +68,8 @@ pub enum ExecutionMode {
 }
 
 impl ExecutionMode {
-    /// Executes the runtime until it either finishes or traps.
-    ///
-    /// This is the initial entry point for execution. Any runtime-specific
-    /// exit conditions (normal return, trap, host call) are translated
-    /// into a `TrapCode` if execution cannot continue.
-    pub fn execute(&mut self) -> Result<(), TrapCode> {
+    /// Executes the runtime until it finishes, asks for an interruption or traps.
+    pub fn execute(&mut self) -> Result<Outcome, TrapCode> {
         match self {
             ExecutionMode::Contract(runtime) => runtime.execute(),
             ExecutionMode::System(runtime) => runtime.execute(),
@@ -60,7 +81,7 @@ impl ExecutionMode {
     /// Typically used after handling a host call or delegated execution,
     /// passing back the exit code and the amount of fuel consumed by
     /// the external component.
-    pub fn resume(&mut self, exit_code: i32, fuel_consumed: u64) -> Result<(), TrapCode> {
+    pub fn resume(&mut self, exit_code: i32, fuel_consumed: u64) -> Result<Outcome, TrapCode> {
         match self {
             ExecutionMode::Contract(runtime) => runtime.resume(exit_code, fuel_consumed),
             ExecutionMode::System(runtime) => runtime.resume(exit_code, fuel_consumed),

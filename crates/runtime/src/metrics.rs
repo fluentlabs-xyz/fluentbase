@@ -12,10 +12,7 @@
 #![cfg_attr(not(feature = "std"), allow(unused_variables))]
 
 use crate::executor::ExecutionResult;
-use fluentbase_types::{
-    CompilationBackend, CompilationConfigFingerprint, ExitCode,
-    COMPILATION_CONFIG_FINGERPRINT_VERSION, STATE_DEPLOY, STATE_MAIN,
-};
+use fluentbase_types::{ExitCode, STATE_DEPLOY, STATE_MAIN};
 #[cfg(feature = "std")]
 use metrics::{Counter, Gauge, Histogram};
 use rwasm::TrapCode;
@@ -316,7 +313,6 @@ pub fn record_execution(
 ) {
     #[cfg(feature = "std")]
     {
-        set_compilation_cache_fingerprint_version();
         record_operation(Operation::Execution, mode, state, timer, result);
     }
 }
@@ -361,61 +357,51 @@ pub fn set_recoverable_runtimes(count: usize) {
         .set(count as f64);
 }
 
-#[cfg(feature = "std")]
-fn backend_index(backend: CompilationBackend) -> usize {
-    match backend {
-        CompilationBackend::Rwasm => 0,
-        CompilationBackend::Wasmtime => 1,
-    }
+/// What a system runtime runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendLabel {
+    /// The stored module, on rWasm's interpreter.
+    Rwasm,
+    /// The Wasm that the module was compiled from, on Wasmtime.
+    Wasmtime,
 }
 
-#[cfg(feature = "std")]
-static SYSTEM_RUNTIME_CACHE_LOOKUPS: [OnceLock<Counter>; 4] = [const { OnceLock::new() }; 4];
-
-#[cfg(feature = "std")]
-fn system_runtime_cache_lookup_counter(
-    fingerprint: CompilationConfigFingerprint,
-    result: &'static str,
-) -> Counter {
-    metrics::counter!(
-        "fluentbase_system_runtime_cache_lookups_total",
-        "fingerprint_version" => fingerprint.version.to_string(),
-        "backend" => fingerprint.backend.as_str(),
-        "result" => result,
-    )
-}
-
-/// Records whether a system runtime instance cache lookup reused an exact compatible key.
-pub fn record_system_runtime_cache_lookup(
-    fingerprint: CompilationConfigFingerprint,
-    cache_hit: bool,
-) {
+impl BackendLabel {
     #[cfg(feature = "std")]
-    {
-        let result = if cache_hit { "hit" } else { "miss" };
-        // Every fingerprint built by `from_config` carries the current version, which makes the
-        // handle cacheable by backend and result. Anything else keeps its exact labels.
-        if fingerprint.version == COMPILATION_CONFIG_FINGERPRINT_VERSION {
-            SYSTEM_RUNTIME_CACHE_LOOKUPS
-                [backend_index(fingerprint.backend) * 2 + cache_hit as usize]
-                .get_or_init(|| system_runtime_cache_lookup_counter(fingerprint, result))
-                .increment(1);
-        } else {
-            system_runtime_cache_lookup_counter(fingerprint, result).increment(1);
+    const COUNT: usize = 2;
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Rwasm => "rwasm",
+            Self::Wasmtime => "wasmtime",
         }
     }
 }
 
+#[cfg(feature = "std")]
+static SYSTEM_RUNTIME_CACHE_LOOKUPS: [OnceLock<Counter>; BackendLabel::COUNT * 2] =
+    [const { OnceLock::new() }; BackendLabel::COUNT * 2];
+
+/// Records whether the thread had an instance of a system runtime.
+pub fn record_system_runtime_cache_lookup(backend: BackendLabel, cache_hit: bool) {
+    #[cfg(feature = "std")]
+    SYSTEM_RUNTIME_CACHE_LOOKUPS[backend as usize * 2 + cache_hit as usize]
+        .get_or_init(|| {
+            metrics::counter!(
+                "fluentbase_system_runtime_cache_lookups_total",
+                "backend" => backend.as_str(),
+                "result" => if cache_hit { "hit" } else { "miss" },
+            )
+        })
+        .increment(1);
+}
+
 /// Records deterministic invalidation of a cached system runtime instance.
-pub fn record_system_runtime_cache_invalidation(
-    fingerprint: CompilationConfigFingerprint,
-    reason: &'static str,
-) {
+pub fn record_system_runtime_cache_invalidation(backend: BackendLabel, reason: &'static str) {
     #[cfg(feature = "std")]
     metrics::counter!(
         "fluentbase_system_runtime_cache_invalidations_total",
-        "fingerprint_version" => fingerprint.version.to_string(),
-        "backend" => fingerprint.backend.as_str(),
+        "backend" => backend.as_str(),
         "reason" => reason,
     )
     .increment(1);
@@ -431,17 +417,6 @@ pub fn record_module_cache_reset() {
 pub fn record_module_cache_hash_miss() {
     #[cfg(feature = "std")]
     metrics::counter!("fluentbase_module_cache_hash_misses_total").increment(1);
-}
-
-#[cfg(feature = "std")]
-static COMPILATION_CACHE_FINGERPRINT_VERSION: OnceLock<Gauge> = OnceLock::new();
-
-/// Exposes the active cache-key version for operational dashboards.
-pub fn set_compilation_cache_fingerprint_version() {
-    #[cfg(feature = "std")]
-    COMPILATION_CACHE_FINGERPRINT_VERSION
-        .get_or_init(|| metrics::gauge!("fluentbase_compilation_cache_fingerprint_version"))
-        .set(COMPILATION_CONFIG_FINGERPRINT_VERSION as f64);
 }
 
 fn trap_label(trap: TrapCode) -> &'static str {

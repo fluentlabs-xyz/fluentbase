@@ -6,10 +6,12 @@ use crate::{
 };
 use fluentbase_types::{
     byteorder::{ByteOrder, LittleEndian},
-    import_linker_v1_preview, Address, BytecodeOrHash, ExitCode, HashMap, B256,
-    MAX_IN_FLIGHT_MEMORY_BYTES,
+    Address, BytecodeOrHash, ExitCode, HashMap, B256, MAX_IN_FLIGHT_MEMORY_BYTES,
 };
-use rwasm::{ExecutionEngine, ImportLinker, RwasmModule, StrategyDefinition, TrapCode};
+use rwasm::{
+    v2::{Module, Outcome},
+    TrapCode,
+};
 use std::{cell::RefCell, mem::take, sync::Arc};
 
 /// Finalized outcome of a single runtime invocation.
@@ -75,7 +77,7 @@ impl RuntimeResult {
 ///
 /// DANGER: no error may come out of this. On a code that does not decode a node stops, so an exit
 /// code would be a result that the chain does not have.
-fn module_to_run(code: &crate::VerifiedCode) -> RwasmModule {
+fn module_to_run(code: &crate::VerifiedCode) -> Arc<Module> {
     match code.module() {
         Ok(module) => module.clone(),
         Err(error) => panic!("code {}: {error}", code.hash()),
@@ -127,7 +129,7 @@ pub trait RuntimeExecutor {
     fn forget_runtime(&mut self, call_id: u32);
 
     /// Warm up the bytecode
-    fn warmup(&mut self, bytecode: RwasmModule, hash: B256, address: Address);
+    fn warmup(&mut self, bytecode: Arc<Module>, hash: B256, address: Address);
 
     /// Resets the per-transaction call identifier counter and clears recoverable runtimes.
     ///
@@ -145,7 +147,7 @@ pub trait RuntimeExecutor {
 pub struct ThreadLocalExecutor;
 
 thread_local! {
-    pub static LOCAL_RUNTIME_EXECUTOR: RefCell<RuntimeFactoryExecutor> = RefCell::new(RuntimeFactoryExecutor::new(import_linker_v1_preview()));
+    pub static LOCAL_RUNTIME_EXECUTOR: RefCell<RuntimeFactoryExecutor> = RefCell::new(RuntimeFactoryExecutor::new());
 }
 
 impl RuntimeExecutor for ThreadLocalExecutor {
@@ -204,7 +206,7 @@ impl RuntimeExecutor for ThreadLocalExecutor {
             .with_borrow_mut(|runtime_executor| runtime_executor.forget_runtime(call_id))
     }
 
-    fn warmup(&mut self, bytecode: RwasmModule, hash: B256, address: Address) {
+    fn warmup(&mut self, bytecode: Arc<Module>, hash: B256, address: Address) {
         if let Some(code) = crate::verified_code::verified_code(hash) {
             return self.warmup_verified(&code, address);
         }
@@ -242,8 +244,6 @@ pub struct RuntimeFactoryExecutor {
     /// Boxed because every interruption cycle takes the runtime out of the map and puts it back
     /// under a fresh identifier; moving a pointer keeps that from copying the whole store twice.
     pub recoverable_runtimes: HashMap<u32, Box<ExecutionMode>>,
-    /// An import linker
-    pub import_linker: Arc<ImportLinker>,
     /// Monotonically increasing counter for assigning call identifiers.
     pub transaction_call_id_counter: u32,
     /// Ceiling on linear memory held simultaneously by all live frames of one transaction.
@@ -254,11 +254,10 @@ pub struct RuntimeFactoryExecutor {
 }
 
 impl RuntimeFactoryExecutor {
-    pub fn new(import_linker: Arc<ImportLinker>) -> Self {
+    pub fn new() -> Self {
         Self {
             module_factory: ModuleFactory::new(),
             recoverable_runtimes: HashMap::new(),
-            import_linker,
             transaction_call_id_counter: 1,
             max_in_flight_memory_bytes: MAX_IN_FLIGHT_MEMORY_BYTES,
         }
@@ -330,7 +329,7 @@ impl RuntimeFactoryExecutor {
     /// store's remaining fuel. Returns either a finalized result or an interruption wrapper.
     fn handle_execution_result(
         &mut self,
-        next_result: Result<(), TrapCode>,
+        next_result: Result<Outcome, TrapCode>,
         fuel_consumed: Option<u64>,
         ctx: &mut RuntimeContext,
     ) -> RuntimeResult {
@@ -346,14 +345,14 @@ impl RuntimeFactoryExecutor {
         }
 
         // Fill the exit code in the execution result based on the next result:
-        // - Ok - execution passed, exit code is 0 (Ok)
-        // - InterruptionCalled - we don't know exit code since it's just an interruption
+        // - Ended - execution passed, exit code is 0 (Ok)
+        // - Paused - we don't know exit code since it's just an interruption
         // - Err - an execution trap code (halts execution)
         match next_result {
-            Ok(_) => {
+            Ok(Outcome::Ended) => {
                 // Don't write exit code here, because it's managed by host functions
             }
-            Err(TrapCode::InterruptionCalled) => {
+            Ok(Outcome::Paused) => {
                 // We don't set exit code here,
                 // because exit code is used to represent identifier of call id
             }
@@ -363,7 +362,7 @@ impl RuntimeFactoryExecutor {
         }
 
         // If the next result is interruption
-        if next_result == Err(TrapCode::InterruptionCalled) {
+        if next_result == Ok(Outcome::Paused) {
             let ExecutionResult {
                 fuel_consumed,
                 fuel_refunded,
@@ -438,16 +437,7 @@ impl RuntimeExecutor for RuntimeFactoryExecutor {
 
         // If there is no cached store, then construct a new one (slow)
         let mut exec_mode = Box::new(if let Some((address, code_hash)) = system_runtime_params {
-            let consume_fuel = fluentbase_types::is_engine_metered_precompile(&address);
-            let runtime = SystemRuntime::new(
-                module,
-                self.import_linker.clone(),
-                code_hash,
-                address,
-                ctx,
-                consume_fuel,
-            );
-            match runtime {
+            match SystemRuntime::new(module, code_hash, address, ctx) {
                 Ok(runtime) => ExecutionMode::System(runtime),
                 Err(trap_code) => {
                     metrics::record_initialization_error(
@@ -467,18 +457,7 @@ impl RuntimeExecutor for RuntimeFactoryExecutor {
                 }
             }
         } else {
-            let engine = ExecutionEngine::acquire_shared();
-            // We always execute untrusted contracts with rWasm VM. Contracts are routed by state
-            // (`deploy`/`main` through the state router), so they carry no compile-time entrypoint
-            // name and accept whichever name the contract runtime resolves.
-            let strategy = StrategyDefinition::Rwasm {
-                engine,
-                module,
-                entrypoint_name: None,
-                entrypoint_type: None,
-            };
-            let runtime =
-                ContractRuntime::new(strategy, self.import_linker.clone(), ctx, fuel_limit);
+            let runtime = ContractRuntime::new(module, ctx, fuel_limit);
             // This is an extraordinary case where we fail during resource init inside the entrypoint,
             // but there is nothing we can do here rather than just return the execution error.
             //
@@ -509,10 +488,9 @@ impl RuntimeExecutor for RuntimeFactoryExecutor {
         // the per-frame fuel charge for it. Fuel prices a single allocation; it cannot bound the
         // sum across frames, which is what exhausts the node.
         //
-        // The check runs after construction rather than before: the page count a module declares
-        // is not a field on the module, it is encoded in the entrypoint bytecode, and decoding it
-        // would tie this to rWasm's codegen. Measuring the frame we just built avoids that
-        // entirely, and the resulting overshoot is bounded by one frame.
+        // The check runs after construction rather than before: a frame that cannot pay for its
+        // initial memory ends with that trap, whatever the others hold. The resulting overshoot is
+        // bounded by one frame.
         let in_flight = self.in_flight_memory_bytes() + exec_mode.frame_memory_size_bytes() as u64;
         if in_flight > self.max_in_flight_memory_bytes {
             // Dropping `exec_mode` here releases the frame that pushed us over the limit.
@@ -618,7 +596,7 @@ impl RuntimeExecutor for RuntimeFactoryExecutor {
         metrics::set_recoverable_runtimes(self.recoverable_runtimes.len());
     }
 
-    fn warmup(&mut self, bytecode: RwasmModule, hash: B256, address: Address) {
+    fn warmup(&mut self, bytecode: Arc<Module>, hash: B256, address: Address) {
         // A bytecode-carrying lookup always yields a module; only hash-only lookups can miss.
         let _ = self
             .module_factory
@@ -672,31 +650,41 @@ mod tests {
     use crate::{
         executor::{ExecutionInterruption, RuntimeExecutor, RuntimeFactoryExecutor, RuntimeResult},
         runtime::{
-            test_contract_module_with_memory, ContractRuntime, ExecutionMode, SystemRuntime,
+            test_contract_module, test_contract_module_with_memory, ContractRuntime, ExecutionMode,
+            SystemRuntime,
         },
         RuntimeContext,
     };
     use fluentbase_types::{
-        import_linker_v1_preview, Address, BytecodeOrHash, ExitCode, B256, CALL_STACK_LIMIT,
-        MAX_IN_FLIGHT_MEMORY_BYTES,
+        compile_rwasm_maybe_system, Address, BytecodeOrHash, ExitCode, B256, CALL_STACK_LIMIT,
+        MAX_IN_FLIGHT_MEMORY_BYTES, PRECOMPILE_EVM_RUNTIME, PRECOMPILE_WASM_RUNTIME,
     };
     use rwasm::{
-        CompilationConfig, ExecutionEngine, RwasmModule, RwasmModuleInner, StrategyDefinition,
+        v2::{Module, Outcome},
         TrapCode, N_BYTES_PER_MEMORY_PAGE, N_DEFAULT_MAX_MEMORY_PAGES,
     };
+    use std::sync::Arc;
+
+    fn system_module(address: Address, wat: &str) -> Arc<Module> {
+        let wasm = wat::parse_str(wat).unwrap();
+        Arc::new(compile_rwasm_maybe_system(&address, &wasm).unwrap().module)
+    }
 
     #[test]
     fn invalid_system_runtime_returns_error_without_panicking() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
-        let bytecode = rwasm::RwasmModuleBuilder::default()
-            .with_hint_section(b"invalid wasm")
-            .build();
+        let mut executor = RuntimeFactoryExecutor::new();
+        let bytecode = system_module(
+            PRECOMPILE_EVM_RUNTIME,
+            r#"(module (memory (export "memory") 1)
+                (data (i32.const 65536) "x")
+                (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
+        );
         for _ in 0..2 {
             let result = executor.execute(
                 BytecodeOrHash::Bytecode {
                     bytecode: bytecode.clone(),
                     hash: B256::repeat_byte(0x91),
-                    address: fluentbase_types::PRECOMPILE_EVM_RUNTIME,
+                    address: PRECOMPILE_EVM_RUNTIME,
                 },
                 RuntimeContext::default().with_fuel_limit(10_000),
             );
@@ -713,7 +701,7 @@ mod tests {
 
     #[test]
     fn call_id_overflow() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
 
         // Set counter past i32::MAX to trigger overflow on the next allocation.
         executor.transaction_call_id_counter = i32::MAX as u32 + 1;
@@ -724,22 +712,7 @@ mod tests {
             return_data: vec![1, 2, 3],
         });
 
-        let engine = ExecutionEngine::acquire_shared();
-        let module = RwasmModule::default();
-        let ctx = RuntimeContext::default();
-        let strategy_runtime = ContractRuntime::new(
-            StrategyDefinition::Rwasm {
-                module,
-                engine,
-                entrypoint_name: None,
-                entrypoint_type: None,
-            },
-            executor.import_linker.clone(),
-            ctx,
-            None,
-        )
-        .unwrap();
-        let runtime = ExecutionMode::Contract(strategy_runtime);
+        let runtime = suspended_frame_with_memory(1);
 
         let result = executor.try_remember_runtime(interruption, Box::new(runtime));
 
@@ -751,7 +724,7 @@ mod tests {
 
     #[test]
     fn resume_with_missing_recoverable_runtime_returns_deterministic_error() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
 
         // No runtime was ever saved under this call_id; resume must fail cleanly, not panic.
         let result = executor.resume(42, vec![], 0, 100, 0, ExitCode::Ok.into_i32());
@@ -765,7 +738,7 @@ mod tests {
 
     #[test]
     fn execute_by_hash_without_cached_module_fails_as_host_fault() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         // Nothing ever warmed this hash, so the shared cache cannot serve it.
         let result = executor.execute(
             BytecodeOrHash::Hash(B256::repeat_byte(0xD1)),
@@ -784,7 +757,7 @@ mod tests {
 
     #[test]
     fn memory_read_with_missing_recoverable_runtime_returns_trap() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
 
         let mut buffer = [0u8; 4];
         let result = executor.memory_read(42, 0, &mut buffer);
@@ -793,7 +766,7 @@ mod tests {
     }
 
     fn interrupted_contract(executor: &mut RuntimeFactoryExecutor) -> u32 {
-        let wasm = wat::parse_str(
+        let module = test_contract_module(
             r#"(module
                 (import "fluentbase_v1preview" "_exec"
                     (func $exec (param i32 i32 i32 i32 i32) (result i32)))
@@ -802,12 +775,7 @@ mod tests {
                     i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0
                     call $exec
                     drop))"#,
-        )
-        .unwrap();
-        let config = CompilationConfig::default()
-            .with_entrypoint_name("main".into())
-            .with_import_linker(executor.import_linker.clone());
-        let (module, _) = RwasmModule::compile(config, &wasm).unwrap();
+        );
         let result = executor.execute(
             BytecodeOrHash::Bytecode {
                 bytecode: module,
@@ -825,7 +793,7 @@ mod tests {
     #[test]
     fn resume_memory_error_does_not_subtract_uncharged_child_fuel() {
         for child_fuel in [100, u64::MAX] {
-            let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+            let mut executor = RuntimeFactoryExecutor::new();
             let call_id = interrupted_contract(&mut executor);
             let result = executor.resume(call_id, vec![], u32::MAX, child_fuel, 0, 0);
 
@@ -839,7 +807,7 @@ mod tests {
     fn resume_contract_excludes_child_fuel_from_reported_usage() {
         let mut usage = vec![];
         for child_fuel in [0, 100] {
-            let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+            let mut executor = RuntimeFactoryExecutor::new();
             let call_id = interrupted_contract(&mut executor);
             let result = executor.resume(call_id, vec![], 64, child_fuel, 0, 0);
 
@@ -852,7 +820,7 @@ mod tests {
 
     #[test]
     fn resume_contract_rejects_excessive_child_fuel() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         let call_id = interrupted_contract(&mut executor);
         let result = executor.resume(call_id, vec![], 0, u64::MAX, 0, 0);
 
@@ -867,27 +835,21 @@ mod tests {
         // Its current resume implementation re-enters execution without charging child fuel.
         for child_fuel in [100, u64::MAX] {
             SystemRuntime::reset_cached_runtimes();
-            let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
-            let module = RwasmModuleInner {
-                hint_section: wat::parse_str(
-                    r#"(module
-                        (memory (export "memory") 1)
-                        (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
-                )
-                .unwrap(),
-                ..Default::default()
-            }
-            .into();
+            let mut executor = RuntimeFactoryExecutor::new();
+            let module = system_module(
+                PRECOMPILE_WASM_RUNTIME,
+                r#"(module
+                    (memory (export "memory") 1)
+                    (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
+            );
             let mut runtime = SystemRuntime::new(
                 module,
-                executor.import_linker.clone(),
                 B256::with_last_byte(0x37),
-                Address::ZERO,
+                PRECOMPILE_WASM_RUNTIME,
                 RuntimeContext::default().with_fuel_limit(100_000),
-                true,
             )
             .expect("system runtime must load");
-            runtime.execute().unwrap();
+            assert_eq!(runtime.execute(), Ok(Outcome::Ended));
             executor
                 .recoverable_runtimes
                 .insert(1, Box::new(ExecutionMode::System(runtime)));
@@ -914,35 +876,24 @@ mod tests {
         }
     }
 
-    fn suspended_frame_with_memory(executor: &RuntimeFactoryExecutor, pages: u32) -> ExecutionMode {
-        suspended_frame(executor, test_contract_module_with_memory(pages))
+    fn suspended_frame_with_memory(pages: u32) -> ExecutionMode {
+        suspended_frame(test_contract_module_with_memory(pages))
     }
 
-    fn suspended_frame(executor: &RuntimeFactoryExecutor, module: RwasmModule) -> ExecutionMode {
-        let runtime = ContractRuntime::new(
-            StrategyDefinition::Rwasm {
-                module,
-                engine: ExecutionEngine::acquire_shared(),
-                entrypoint_name: None,
-                entrypoint_type: None,
-            },
-            executor.import_linker.clone(),
-            RuntimeContext::default(),
-            None,
-        )
-        .expect("test frame must instantiate");
-        ExecutionMode::Contract(runtime)
+    fn suspended_frame(module: Arc<Module>) -> ExecutionMode {
+        let runtime = ContractRuntime::new(module, RuntimeContext::default(), None);
+        ExecutionMode::Contract(runtime.expect("test frame must instantiate"))
     }
 
     #[test]
     fn in_flight_memory_sums_every_suspended_frame() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         assert_eq!(executor.in_flight_memory_bytes(), 0);
 
         // Frames stay resident while suspended, so the cost of a call chain is the sum over
         // frames, not the size of the largest one.
         for (call_id, pages) in [(1u32, 3u32), (2, 5)] {
-            let frame = suspended_frame_with_memory(&executor, pages);
+            let frame = suspended_frame_with_memory(pages);
             executor
                 .recoverable_runtimes
                 .insert(call_id, Box::new(frame));
@@ -956,8 +907,8 @@ mod tests {
 
     #[test]
     fn in_flight_memory_ignores_frames_that_were_forgotten() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
-        let frame = suspended_frame_with_memory(&executor, 4);
+        let mut executor = RuntimeFactoryExecutor::new();
+        let frame = suspended_frame_with_memory(4);
         executor.recoverable_runtimes.insert(7, Box::new(frame));
         assert_eq!(
             executor.in_flight_memory_bytes(),
@@ -970,10 +921,10 @@ mod tests {
 
     #[test]
     fn frame_exceeding_the_in_flight_cap_is_rejected() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         // Room for the four pages already suspended, but not for the frame about to be built.
         executor.max_in_flight_memory_bytes = 5 * N_BYTES_PER_MEMORY_PAGE as u64;
-        let frame = suspended_frame_with_memory(&executor, 4);
+        let frame = suspended_frame_with_memory(4);
         executor.recoverable_runtimes.insert(1, Box::new(frame));
 
         let result = executor.execute(
@@ -991,9 +942,9 @@ mod tests {
 
     #[test]
     fn frame_within_the_in_flight_cap_executes() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         executor.max_in_flight_memory_bytes = 8 * N_BYTES_PER_MEMORY_PAGE as u64;
-        let frame = suspended_frame_with_memory(&executor, 4);
+        let frame = suspended_frame_with_memory(4);
         executor.recoverable_runtimes.insert(1, Box::new(frame));
 
         let result = executor.execute(
@@ -1034,7 +985,7 @@ mod tests {
                 result.exit_code, 0,
                 "frame {call_id} failed for another reason"
             );
-            let frame = suspended_frame(executor, module.clone());
+            let frame = suspended_frame(module.clone());
             executor
                 .recoverable_runtimes
                 .insert(call_id, Box::new(frame));
@@ -1045,7 +996,7 @@ mod tests {
 
     #[test]
     fn full_depth_chain_of_ordinary_frames_is_admitted() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         // Scaled to the same ratio the production cap has against ordinary contracts: enough
         // headroom for every frame the call stack permits.
         executor.max_in_flight_memory_bytes =
@@ -1059,7 +1010,7 @@ mod tests {
 
     #[test]
     fn deep_chain_of_memory_heavy_frames_is_cut_off_long_before_full_depth() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         executor.max_in_flight_memory_bytes =
             CALL_STACK_LIMIT as u64 * N_BYTES_PER_MEMORY_PAGE as u64;
 
@@ -1088,7 +1039,7 @@ mod tests {
     #[test]
     #[ignore = "allocates ~1.5 GiB of resident memory by design"]
     fn recursion_demanding_64_gib_is_capped_at_the_in_flight_limit() {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         assert_eq!(
             executor.max_in_flight_memory_bytes, MAX_IN_FLIGHT_MEMORY_BYTES,
             "this test must exercise the production cap",

@@ -13,12 +13,9 @@ categories.workspace = true
 [dependencies]
 # fluentbase
 fluentbase-types = { workspace = true }
-# The local `wasmtime` feature selects the execution backend and adds the Wasmtime half of
-# system-runtime admission; without it the crate does not link Wasmtime at all.
+# The local `wasmtime` feature runs the system runtimes on Wasmtime; without it the crate does not
+# link Wasmtime at all.
 rwasm = { workspace = true }
-# Reads the export section for the backend-independent entrypoint ABI rule of system-runtime
-# admission. It is the parser rwasm validates with, so it adds no new crate to the tree.
-wasmparser = { package = "wasmparser-nostd", version = "0.100", default-features = false }
 
 # misc
 k256 = { version = "0.13.1", default-features = false, features = ["ecdsa"] }
@@ -49,10 +46,6 @@ std = [
     "fluentbase-types/std",
 ]
 rwasm = []
-# Tells rWasm that the instance of a system runtime stays as long as its thread, so that its memory is
-# none of those kept for the contracts to come. For a program whose own execution is proved, and for an
-# rWasm that has `create_lasting_executor`.
-lasting-runtimes = []
 debug-print = [
     # "rwasm/debug-print",
 ]

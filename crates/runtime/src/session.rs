@@ -15,11 +15,11 @@ use crate::{
     RuntimeContext,
 };
 use fluentbase_types::{
-    bincode, import_linker_v1_preview, keccak256, Address, BytecodeOrHash, Bytes, ExitCode,
-    SyscallInvocationParams, B256, CALL_STACK_LIMIT, RWASM_MAX_CODE_SIZE, STATE_DEPLOY, STATE_MAIN,
+    bincode, keccak256, Address, BytecodeOrHash, Bytes, ExitCode, SyscallInvocationParams, B256,
+    CALL_STACK_LIMIT, RWASM_MAX_CODE_SIZE, STATE_DEPLOY, STATE_MAIN,
 };
-use rwasm::{RwasmModule, RwasmModuleInner};
-use std::{fmt, vec::Vec};
+use rwasm::v2::Module;
+use std::{fmt, sync::Arc, vec::Vec};
 
 /// Supplies canonical code bytes admitted by the chain's compiler/admission policy.
 ///
@@ -147,7 +147,7 @@ impl Default for RootExecutionSession {
 
 impl RootExecutionSession {
     pub fn new() -> Self {
-        let mut executor = RuntimeFactoryExecutor::new(import_linker_v1_preview());
+        let mut executor = RuntimeFactoryExecutor::new();
         executor.module_factory = ModuleFactory::new_isolated();
         Self { executor }
     }
@@ -210,18 +210,9 @@ impl RootExecutionSession {
                     actual,
                 });
             }
-            // Bound decoder allocations as well as serialized bytes. This is encoding validation;
-            // the provider must supply code already admitted by the chain's compilation policy.
-            let (inner, used): (RwasmModuleInner, usize) = bincode::decode_from_slice(
-                &raw,
-                bincode::config::legacy().with_limit::<{ RWASM_MAX_CODE_SIZE * 16 }>(),
-            )
-            .map_err(|_| SessionError::MalformedCode)?;
-            if used != raw.len() {
-                return Err(SessionError::MalformedCode);
-            }
-            let module: RwasmModule = inner.into();
-            module
+            // The provider must supply code already admitted by the chain's compilation policy:
+            // this shows only that no operation of the module leaves what belongs to it.
+            Arc::new(Module::decode(&raw).map_err(|_| SessionError::MalformedCode)?)
         };
         // A hash never grants system-runtime privileges. Raw application invocations always use
         // contract mode, even when their bytes equal those of a privileged runtime account.
