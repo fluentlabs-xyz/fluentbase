@@ -29,7 +29,7 @@ pub(crate) fn runtime_syscall_handler(
 /// [`runtime_syscall_handler`] as the host of Wasmtime.
 #[cfg(feature = "wasmtime")]
 pub(crate) fn wasmtime_syscall_handler(
-    caller: &mut rwasm::TypedCaller<RuntimeContext>,
+    caller: &mut rwasm::wasmtime::WasmtimeCaller<RuntimeContext>,
     func_idx: u32,
     params: &[Value],
     result: &mut [Value],

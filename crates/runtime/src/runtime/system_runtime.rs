@@ -474,7 +474,7 @@ fn wasmtime_program(module: &Module, key: RuntimeKey) -> Result<WasmtimeModule, 
         return Err("its source makes another module".into());
     }
     // wasmtime meters the operators alone, which is what an installed module can charge for
-    let config = CompilationConfig::default_strategy_compatible()
+    let config = CompilationConfig::default()
         .with_consume_fuel(module.metering().is_on())
         .with_builtins_consume_fuel(false)
         .with_max_allowed_memory_pages(module.memory().page_limit)

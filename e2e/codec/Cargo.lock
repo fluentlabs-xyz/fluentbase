@@ -1336,12 +1336,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "downcast-rs"
-version = "2.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3239,19 +3233,13 @@ dependencies = [
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+file:///home/djadjka/Work/rwasm?rev=d02461e995ed6bc4d5c55df92dc6611d8e435061#d02461e995ed6bc4d5c55df92dc6611d8e435061"
+source = "git+file:///home/djadjka/Work/rwasm?rev=f6a71c6ff2532a65d51b46e9d86905f1c4787e53#f6a71c6ff2532a65d51b46e9d86905f1c4787e53"
 dependencies = [
- "bincode 2.0.1",
- "bitvec",
- "downcast-rs",
  "hashbrown 0.17.1",
- "libm",
  "num-derive",
  "num-traits",
- "paste",
  "rwasm-fuel-policy",
  "smallvec",
- "tiny-keccak",
  "wasmparser 0.248.0",
  "wasmtime-rwasm",
 ]
