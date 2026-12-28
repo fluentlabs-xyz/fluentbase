@@ -1588,7 +1588,6 @@ dependencies = [
  "snowbridge-amcl",
  "sp1-curves",
  "tiny-keccak",
- "wasmparser-nostd",
 ]
 
 [[package]]
@@ -2036,12 +2035,6 @@ dependencies = [
  "serde",
  "serde_core",
 ]
-
-[[package]]
-name = "indexmap-nostd"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e04e2fd2b8188ea827b32ef11de88377086d690286ab35747ef7f9bf3ccb590"
 
 [[package]]
 name = "itertools"
@@ -3246,7 +3239,7 @@ dependencies = [
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+file:///home/djadjka/Work/rwasm?rev=d74c824dd83fc83ee16be311b6f85173c2d4ba91#d74c824dd83fc83ee16be311b6f85173c2d4ba91"
+source = "git+file:///home/djadjka/Work/rwasm?rev=d02461e995ed6bc4d5c55df92dc6611d8e435061#d02461e995ed6bc4d5c55df92dc6611d8e435061"
 dependencies = [
  "bincode 2.0.1",
  "bitvec",
@@ -4230,15 +4223,6 @@ dependencies = [
  "bitflags",
  "indexmap 2.14.0",
  "semver 1.0.28",
-]
-
-[[package]]
-name = "wasmparser-nostd"
-version = "0.100.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5a015fe95f3504a94bb1462c717aae75253e39b9dd6c3fb1062c934535c64aa"
-dependencies = [
- "indexmap-nostd",
 ]
 
 [[package]]

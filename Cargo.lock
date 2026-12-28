@@ -4947,15 +4947,11 @@ dependencies = [
 name = "fluentbase-e2e"
 version = "0.1.0"
 dependencies = [
- "alloy-genesis",
  "alloy-signer 1.8.3",
  "alloy-signer-local 1.8.3",
  "alloy-sol-types",
  "bytes",
  "criterion",
- "directories",
- "eyre",
- "flate2",
  "fluentbase-codec",
  "fluentbase-contracts",
  "fluentbase-genesis",
@@ -4967,7 +4963,6 @@ dependencies = [
  "hex-literal",
  "paste",
  "rand 0.9.4",
- "reqwest 0.12.28",
  "revm",
  "rwasm",
  "serde",
@@ -5124,7 +5119,6 @@ dependencies = [
  "snowbridge-amcl",
  "sp1-curves",
  "tiny-keccak",
- "wasmparser-nostd",
  "wat",
 ]
 
@@ -5138,14 +5132,13 @@ dependencies = [
  "clap",
  "ethers",
  "flate2",
+ "fluentbase-genesis",
  "fluentbase-release-verify",
- "fluentbase-runtime",
  "fluentbase-sdk",
  "futures-util",
  "hex",
  "reth-chainspec",
  "rpassword",
- "rwasm",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5240,6 +5233,7 @@ dependencies = [
  "rwasm",
  "serde",
  "strum_macros 0.27.2",
+ "wat",
 ]
 
 [[package]]
@@ -6438,12 +6432,6 @@ dependencies = [
  "serde",
  "serde_core",
 ]
-
-[[package]]
-name = "indexmap-nostd"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e04e2fd2b8188ea827b32ef11de88377086d690286ab35747ef7f9bf3ccb590"
 
 [[package]]
 name = "indoc"
@@ -12445,7 +12433,7 @@ dependencies = [
 [[package]]
 name = "revm"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "revm-bytecode",
  "revm-context",
@@ -12463,7 +12451,7 @@ dependencies = [
 [[package]]
 name = "revm-bytecode"
 version = "43.0.0"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "bitvec",
  "phf 0.14.0",
@@ -12475,7 +12463,7 @@ dependencies = [
 [[package]]
 name = "revm-context"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "bitvec",
  "cfg-if",
@@ -12491,7 +12479,7 @@ dependencies = [
 [[package]]
 name = "revm-context-interface"
 version = "43.0.2"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "alloy-eip2930",
  "alloy-eip7702",
@@ -12506,7 +12494,7 @@ dependencies = [
 [[package]]
 name = "revm-database"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "alloy-eips 2.5.0",
  "derive_more 2.1.1",
@@ -12521,7 +12509,7 @@ dependencies = [
 [[package]]
 name = "revm-database-interface"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "auto_impl",
  "either",
@@ -12534,7 +12522,7 @@ dependencies = [
 [[package]]
 name = "revm-handler"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "auto_impl",
  "derive-where",
@@ -12552,7 +12540,7 @@ dependencies = [
 [[package]]
 name = "revm-inspector"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "auto_impl",
  "either",
@@ -12592,7 +12580,7 @@ dependencies = [
 [[package]]
 name = "revm-interpreter"
 version = "43.0.2"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "revm-bytecode",
  "revm-context-interface",
@@ -12604,7 +12592,7 @@ dependencies = [
 [[package]]
 name = "revm-precompile"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -12630,7 +12618,7 @@ dependencies = [
 [[package]]
 name = "revm-primitives"
 version = "43.0.0"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "alloy-primitives",
  "once_cell",
@@ -12640,7 +12628,7 @@ dependencies = [
 [[package]]
 name = "revm-state"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?branch=v120-patched#68d3f8b656fba61b967326ef5e8b7cf72017a764"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=cb0df282e014499e5a694ca15cfa094e7d3e0613#cb0df282e014499e5a694ca15cfa094e7d3e0613"
 dependencies = [
  "alloy-eip7928 0.4.11",
  "bitflags 2.11.1",
@@ -13083,7 +13071,7 @@ dependencies = [
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+file:///home/djadjka/Work/rwasm?rev=d74c824dd83fc83ee16be311b6f85173c2d4ba91#d74c824dd83fc83ee16be311b6f85173c2d4ba91"
+source = "git+file:///home/djadjka/Work/rwasm?rev=d02461e995ed6bc4d5c55df92dc6611d8e435061#d02461e995ed6bc4d5c55df92dc6611d8e435061"
 dependencies = [
  "bincode 2.0.1",
  "bitvec",
@@ -13095,7 +13083,6 @@ dependencies = [
  "num-traits",
  "paste",
  "rwasm-fuel-policy",
- "serde",
  "smallvec",
  "tiny-keccak",
  "wasmparser 0.248.0",
@@ -15587,15 +15574,6 @@ dependencies = [
  "indexmap 2.14.0",
  "semver 1.0.28",
  "serde",
-]
-
-[[package]]
-name = "wasmparser-nostd"
-version = "0.100.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5a015fe95f3504a94bb1462c717aae75253e39b9dd6c3fb1062c934535c64aa"
-dependencies = [
- "indexmap-nostd",
 ]
 
 [[package]]
