@@ -22,13 +22,13 @@
       "0x0000000000000000000000000000000000000001": {
         "balance": "0x6f05b59d3b20000",
         "nonce": "0x0",
-        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000000001_16434c036a38184015696beddea0714137c6a6d87fc5d210a522b84acb0e288d.bin",
+        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000000001_fb9be860b8b8ca82a732b633588180a3591fe5cf7f74c8e229a900a7441e3f76.bin",
         "storage": {}
       },
       "0x0000000000000000000000000000000000520001": {
         "balance": "0x0",
         "nonce": "0x0",
-        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_0fc7d497acb504315cb8c851781855474da5d23c33581547ac9f2c60f1c19ea3.bin",
+        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_5c5d5779bfb28b9e6dd53bb266bc3470eb4798b19181b9e8f2c974bd899d483f.bin",
         "storage": {}
       },
       "0x0000000071727de22e5e9d8baf0edac6f37da032": {
@@ -127,13 +127,13 @@
             "0x0000000000000000000000000000000000000001": {
               "balance": "0x6f05b59d3b20000",
               "nonce": "0x0",
-              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000000001_16434c036a38184015696beddea0714137c6a6d87fc5d210a522b84acb0e288d.bin",
+              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000000001_fb9be860b8b8ca82a732b633588180a3591fe5cf7f74c8e229a900a7441e3f76.bin",
               "storage": {}
             },
             "0x0000000000000000000000000000000000520001": {
               "balance": "0x0",
               "nonce": "0x0",
-              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_0fc7d497acb504315cb8c851781855474da5d23c33581547ac9f2c60f1c19ea3.bin",
+              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_5c5d5779bfb28b9e6dd53bb266bc3470eb4798b19181b9e8f2c974bd899d483f.bin",
               "storage": {}
             },
             "0x0000000071727de22e5e9d8baf0edac6f37da032": {

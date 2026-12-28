@@ -34,7 +34,9 @@ execution against the upstream expected state/log roots, then compare Fluent's
 success/revert status, call/revert output, gas, logs, account balances/nonces, EVM code,
 and storage against native execution. EVM code is decoded from Fluent account metadata;
 physical genesis contracts have their own representation. Fluent's historical transaction fixtures
-remain separate and keep their existing checks. A passing CI subset is not a claim
+remain separate and keep their existing checks. The networks held their system contracts in
+the stack form of rWasm; the fixtures hold them compiled anew, by
+`compile_rwasm_maybe_system`, from the Wasm that each carries. A passing CI subset is not a claim
 that the entire upstream corpus passes or that Fluent has no intentional differences
 from Ethereum.
 

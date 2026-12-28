@@ -22,7 +22,7 @@
       "0x0000000000000000000000000000000000520001": {
         "balance": "0x0",
         "nonce": "0x0",
-        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_cc4bf4a36a7030c0e5b96a88d042c4d9d320cf3ceb36fa8fcf1ae678c4bf5ffc.bin",
+        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_b4e576501360465e34a4145d1b724c735834a7349ad7bfe6e231340c080b1bef.bin",
         "storage": {}
       },
       "0x044f962515c0968de3779973a0e47d060b3b839f": {
@@ -52,7 +52,7 @@
             "0x0000000000000000000000000000000000520001": {
               "balance": "0x0",
               "nonce": "0x0",
-              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_cc4bf4a36a7030c0e5b96a88d042c4d9d320cf3ceb36fa8fcf1ae678c4bf5ffc.bin",
+              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_b4e576501360465e34a4145d1b724c735834a7349ad7bfe6e231340c080b1bef.bin",
               "storage": {}
             },
             "0x044f962515c0968de3779973a0e47d060b3b839f": {

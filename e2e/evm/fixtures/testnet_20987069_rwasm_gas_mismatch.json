@@ -22,13 +22,13 @@
       "0x0000000000000000000000000000000000520001": {
         "balance": "0x0",
         "nonce": "0x0",
-        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_a92157c0ea1b92807cf871d5efe7ebf186968e63fc3daf69dd1daaebc7660822.bin",
+        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_5f5476d17706e2d1a36bd0edb35bf22168d24efe3d2db2934faef143eb573ec1.bin",
         "storage": {}
       },
       "0x0000000000000000000000000000000000520008": {
         "balance": "0x0",
         "nonce": "0x0",
-        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520008_d82d5f817570929a18380f1a215c2d748baeffa26a537fb301bd6ecbc03a1ad7.bin",
+        "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520008_1002c46a2e5226edb3200c8a89841eaee66a579d15c3da8316854b277626cd65.bin",
         "storage": {}
       },
       "0x1c4b74359f47e9cef645167fd9834e5b5512665e": {
@@ -133,13 +133,13 @@
             "0x0000000000000000000000000000000000520001": {
               "balance": "0x0",
               "nonce": "0x0",
-              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_a92157c0ea1b92807cf871d5efe7ebf186968e63fc3daf69dd1daaebc7660822.bin",
+              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520001_5f5476d17706e2d1a36bd0edb35bf22168d24efe3d2db2934faef143eb573ec1.bin",
               "storage": {}
             },
             "0x0000000000000000000000000000000000520008": {
               "balance": "0x0",
               "nonce": "0x0",
-              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520008_d82d5f817570929a18380f1a215c2d748baeffa26a537fb301bd6ecbc03a1ad7.bin",
+              "code": "file://fixtures/reusable-bytecode/0x0000000000000000000000000000000000520008_1002c46a2e5226edb3200c8a89841eaee66a579d15c3da8316854b277626cd65.bin",
               "storage": {}
             },
             "0x1c4b74359f47e9cef645167fd9834e5b5512665e": {
