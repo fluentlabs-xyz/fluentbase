@@ -34,7 +34,8 @@
 //!
 //! An abnormal exit (trap, out of fuel, non-`Ok` exit code) drops the instance, because its memory
 //! can no longer be trusted, but keeps the program. The next call then only instantiates: nothing
-//! charges the caller for a reload, so a reload must not repeat a compilation.
+//! charges the caller for a reload, so a reload must not repeat a compilation. Where Wasmtime
+//! makes no instance, at the first load or at a reload, the module is the program from then on.
 
 use super::{run_result, trap_of};
 use crate::{
@@ -42,23 +43,27 @@ use crate::{
     syscall_handler::runtime_syscall_handler,
     RuntimeContext,
 };
-use alloc::sync::Arc;
+use alloc::{rc::Rc, sync::Arc};
 use core::{cell::RefCell, mem::take};
 use fluentbase_types::{entry_with_status, Address, ExitCode, HashMap, B256, STATE_MAIN};
+#[cfg(all(feature = "wasmtime", not(test)))]
+use rwasm::wasmtime::compile_wasmtime_module_cached;
 use rwasm::{
     v2::{Instance, InstanceConfig, Module, Outcome},
     StoreTr, TrapCode, UntypedValue,
 };
 #[cfg(feature = "wasmtime")]
 use rwasm::{
-    wasmtime::{compile_wasmtime_module_cached, WasmtimeExecutor, WasmtimeModule},
+    wasmtime::{WasmtimeExecutor, WasmtimeModule},
     CompilationConfig, Value,
 };
+#[cfg(all(feature = "wasmtime", test))]
+use tests::compile_wasmtime_module_cached;
 
 /// A system runtime at work for one frame.
 pub struct SystemRuntime {
     /// The instance, which other frames use before and after this one.
-    machine: Arc<RefCell<Machine>>,
+    machine: Rc<RefCell<Machine>>,
 
     /// Per-call execution context.
     ///
@@ -99,7 +104,7 @@ struct CachedRuntime {
     /// Outlives the instance, so that replacing an evicted instance does not compile again.
     program: Program,
     /// `None` after an abnormal exit evicted the instance; the next call instantiates a new one.
-    machine: Option<Arc<RefCell<Machine>>>,
+    machine: Option<Rc<RefCell<Machine>>>,
 }
 
 thread_local! {
@@ -109,46 +114,51 @@ thread_local! {
 }
 
 impl Program {
-    /// Decides what the runtime at `key.address` runs as, and instantiates it.
-    fn load(module: &Arc<Module>, key: RuntimeKey) -> Result<(Self, Machine), TrapCode> {
+    /// What the runtime at `key.address` is to run as.
+    fn of(module: &Arc<Module>, key: RuntimeKey) -> Self {
         #[cfg(feature = "wasmtime")]
         match wasmtime_program(module, key) {
-            Ok((program, machine)) => {
-                let machine = Machine::Wasmtime(Box::new(machine));
-                return Ok((Self::Wasmtime(program), machine));
-            }
-            Err(reason) => eprintln!(
-                "WARN: system runtime {} ({}) runs on the interpreter: {reason}",
-                key.address, key.code_hash
-            ),
+            Ok(program) => return Self::Wasmtime(program),
+            Err(reason) => warn_of_the_interpreter(key, &reason),
         }
         #[cfg(not(feature = "wasmtime"))]
         let _ = key;
-        let program = Self::Module(module.clone());
-        let machine = program.instantiate()?;
-        Ok((program, machine))
+        Self::Module(module.clone())
     }
 
-    fn instantiate(&self) -> Result<Machine, TrapCode> {
-        let context = RuntimeContext::default();
-        match self {
-            Self::Module(module) => {
-                let config = InstanceConfig {
-                    is_lasting: true,
-                    ..InstanceConfig::default()
-                };
-                let handler = runtime_syscall_handler;
-                Instance::with_config(module.clone(), context, handler, config)
-                    .map(|instance| Machine::Module(Box::new(instance)))
-                    .map_err(trap_of)
+    /// Makes an instance, and gives it with the program that it is of: `module` itself where
+    /// Wasmtime makes none. That can be the trouble of this machine alone, such as memory that it
+    /// cannot map, so it must not become a result of the frame.
+    fn instantiate(
+        self,
+        module: &Arc<Module>,
+        key: RuntimeKey,
+    ) -> Result<(Self, Machine), TrapCode> {
+        #[cfg(feature = "wasmtime")]
+        if let Self::Wasmtime(program) = self {
+            match instantiate_wasmtime(&program) {
+                Ok(executor) => {
+                    let machine = Machine::Wasmtime(Box::new(executor));
+                    return Ok((Self::Wasmtime(program), machine));
+                }
+                Err(error) => {
+                    let reason = format!("Wasmtime does not instantiate its source: {error}");
+                    warn_of_the_interpreter(key, &reason);
+                }
             }
-            #[cfg(feature = "wasmtime")]
-            Self::Wasmtime(program) => match instantiate_wasmtime(program) {
-                Ok(executor) => Ok(Machine::Wasmtime(Box::new(executor))),
-                // it has been instantiated before, so only this machine's memory can be at fault
-                Err(_) => Err(TrapCode::MemoryOutOfBounds),
-            },
         }
+        #[cfg(not(feature = "wasmtime"))]
+        let _ = key;
+        let config = InstanceConfig {
+            is_lasting: true,
+            ..InstanceConfig::default()
+        };
+        let context = RuntimeContext::default();
+        let instance =
+            Instance::with_config(module.clone(), context, runtime_syscall_handler, config)
+                .map_err(trap_of)?;
+        let machine = Machine::Module(Box::new(instance));
+        Ok((Self::Module(module.clone()), machine))
     }
 
     fn backend(&self) -> BackendLabel {
@@ -245,21 +255,20 @@ impl SystemRuntime {
     ) -> Result<Self, TrapCode> {
         let key = RuntimeKey { code_hash, address };
         let machine = RUNTIMES.with_borrow_mut(|runtimes| {
-            if let Some(cached) = runtimes.get_mut(&key) {
-                let backend = cached.program.backend();
-                metrics::record_system_runtime_cache_lookup(backend, cached.machine.is_some());
-                if let Some(machine) = &cached.machine {
+            let program = match runtimes.get(&key) {
+                Some(CachedRuntime {
+                    program,
+                    machine: Some(machine),
+                }) => {
+                    metrics::record_system_runtime_cache_lookup(program.backend(), true);
                     return Ok(machine.clone());
                 }
-                #[allow(clippy::arc_with_non_send_sync)]
-                let machine = Arc::new(RefCell::new(cached.program.instantiate()?));
-                cached.machine = Some(machine.clone());
-                return Ok(machine);
-            }
-            let (program, machine) = Program::load(&module, key)?;
+                Some(evicted) => evicted.program.clone(),
+                None => Program::of(&module, key),
+            };
+            let (program, machine) = program.instantiate(&module, key)?;
             metrics::record_system_runtime_cache_lookup(program.backend(), false);
-            #[allow(clippy::arc_with_non_send_sync)]
-            let machine = Arc::new(RefCell::new(machine));
+            let machine = Rc::new(RefCell::new(machine));
             let cached = CachedRuntime {
                 program,
                 machine: Some(machine.clone()),
@@ -441,17 +450,21 @@ impl SystemRuntime {
     }
 }
 
-/// The source of `module` as Wasmtime runs it, with an instance, or why the module has to run
-/// itself.
+#[cfg(feature = "wasmtime")]
+fn warn_of_the_interpreter(key: RuntimeKey, reason: &str) {
+    eprintln!(
+        "WARN: system runtime {} ({}) runs on the interpreter: {reason}",
+        key.address, key.code_hash
+    );
+}
+
+/// The source of `module` as Wasmtime runs it, or why the module has to run itself.
 ///
 /// The chain is made of what the stored module does, and nothing binds its source to it: an upgrade
 /// contract with another compiler stores two that differ. So the source is compiled here, and what
 /// runs in place of the module is what this build's compiler makes the same module of.
 #[cfg(feature = "wasmtime")]
-fn wasmtime_program(
-    module: &Module,
-    key: RuntimeKey,
-) -> Result<(WasmtimeModule, WasmtimeExecutor<RuntimeContext>), String> {
+fn wasmtime_program(module: &Module, key: RuntimeKey) -> Result<WasmtimeModule, String> {
     #[cfg(test)]
     tests::SOURCE_COMPILATIONS.set(tests::SOURCE_COMPILATIONS.get() + 1);
     let source = module.source().ok_or("the module has no source")?;
@@ -475,9 +488,7 @@ fn wasmtime_program(
     if module.memory().page_limit > 0 && !exports_memory {
         return Err("its source does not export its memory, which the host reads".into());
     }
-    let executor = instantiate_wasmtime(&program)
-        .map_err(|error| format!("Wasmtime does not instantiate its source: {error}"))?;
-    Ok((program, executor))
+    Ok(program)
 }
 
 #[cfg(feature = "wasmtime")]
@@ -508,6 +519,20 @@ mod tests {
     thread_local! {
         /// How often this thread compiled the source of a stored module.
         pub(super) static SOURCE_COMPILATIONS: Cell<u32> = const { Cell::new(0) };
+        /// What Wasmtime gets to compile on this thread in place of the source, for a refusal of
+        /// its own: no source is known that makes the stored module and that Wasmtime refuses.
+        #[cfg(feature = "wasmtime")]
+        static WASMTIME_GETS: Cell<Option<&'static [u8]>> = const { Cell::new(None) };
+    }
+
+    #[cfg(feature = "wasmtime")]
+    pub(super) fn compile_wasmtime_module_cached(
+        config: CompilationConfig,
+        source: &[u8],
+        key: [u8; 32],
+    ) -> Result<WasmtimeModule, rwasm::CompilationError> {
+        let source = WASMTIME_GETS.get().unwrap_or(source);
+        rwasm::wasmtime::compile_wasmtime_module_cached(config, source, key)
     }
 
     const FATAL: i32 = ExitCode::UnexpectedFatalExecutionFailure.into_i32();
@@ -524,6 +549,11 @@ mod tests {
                 (local.set $i (i32.add (local.get $i) (i32.const 1)))
                 (br_if $spin (i32.lt_u (local.get $i) (i32.const 10000))))
             (local.get $seen)))"#;
+
+    /// Both compilers take it, and no machine makes an instance: its active segment does not fit.
+    const NEVER_STARTS: &str = r#"(module (memory (export "memory") 1)
+        (data (i32.const 65536) "x")
+        (func (export "main") (param i32 i32) (result i32) i32.const 0))"#;
 
     /// The module that an upgrade stores at `address` for `wat`.
     fn stored(address: Address, wat: &str) -> Arc<Module> {
@@ -651,14 +681,77 @@ mod tests {
         SystemRuntime::reset_cached_runtimes();
     }
 
+    #[cfg(feature = "wasmtime")]
+    #[test]
+    fn a_module_whose_source_wasmtime_refuses_runs_itself() {
+        let compile = |wasm: &[u8]| {
+            compile_wasmtime_module_cached(CompilationConfig::default(), wasm, [0; 32])
+        };
+        let not_wasm: &[u8] = b"not Wasm";
+        assert!(compile(not_wasm).is_err());
+        let never_starts: &[u8] = wat::parse_str(NEVER_STARTS).unwrap().leak();
+        assert!(instantiate_wasmtime(&compile(never_starts).unwrap()).is_err());
+        for wasmtime_gets in [not_wasm, never_starts] {
+            SystemRuntime::reset_cached_runtimes();
+            WASMTIME_GETS.set(Some(wasmtime_gets));
+            let mut runtime = metered_runtime(MARK_AND_SPIN, 10_000_000);
+            WASMTIME_GETS.set(None);
+            assert!(runs_on_the_interpreter(&runtime));
+            assert_eq!(runtime.execute(), Ok(Outcome::Ended));
+            assert_eq!(exit_code(&runtime), 0);
+            assert_eq!(cached(runtime.key), (true, true));
+        }
+        SystemRuntime::reset_cached_runtimes();
+    }
+
+    /// The trouble of one machine is no result of the chain: the call goes as on a node where
+    /// Wasmtime makes the instance.
+    #[cfg(feature = "wasmtime")]
+    #[test]
+    fn an_evicted_runtime_that_wasmtime_does_not_start_again_runs_as_its_module() {
+        SystemRuntime::reset_cached_runtimes();
+        let compilations = SOURCE_COMPILATIONS.get();
+        let mut on_wasmtime = metered_runtime(MARK_AND_SPIN, 10_000_000);
+        assert!(!runs_on_the_interpreter(&on_wasmtime));
+        assert_eq!(on_wasmtime.execute(), Ok(Outcome::Ended));
+        assert_eq!(exit_code(&on_wasmtime), 0);
+        let fuel_left = on_wasmtime.remaining_fuel();
+        assert!(fuel_left.is_some());
+
+        let mut starved = metered_runtime(MARK_AND_SPIN, 100);
+        assert_eq!(starved.execute(), Err(TrapCode::OutOfFuel));
+        assert_eq!(cached(starved.key), (true, false));
+        let never_starts = wat::parse_str(NEVER_STARTS).unwrap();
+        let config = CompilationConfig::default();
+        let never_starts = compile_wasmtime_module_cached(config, &never_starts, [0; 32]).unwrap();
+        RUNTIMES.with_borrow_mut(|runtimes| {
+            runtimes.get_mut(&starved.key).unwrap().program = Program::Wasmtime(never_starts);
+        });
+
+        // a fresh instance, then the same one again
+        for seen in [0, 7] {
+            let mut runtime = metered_runtime(MARK_AND_SPIN, 10_000_000);
+            assert!(runs_on_the_interpreter(&runtime));
+            assert_eq!(runtime.execute(), Ok(Outcome::Ended));
+            assert_eq!(exit_code(&runtime), seen);
+            assert_eq!(runtime.remaining_fuel(), fuel_left);
+        }
+        // the module stays the program: the next eviction asks Wasmtime for nothing
+        let mut starved = metered_runtime(MARK_AND_SPIN, 100);
+        assert_eq!(starved.execute(), Err(TrapCode::OutOfFuel));
+        assert!(RUNTIMES.with_borrow(|runtimes| {
+            matches!(runtimes[&starved.key].program, Program::Module(_))
+        }));
+        assert_eq!(SOURCE_COMPILATIONS.get(), compilations + 1);
+        SystemRuntime::reset_cached_runtimes();
+    }
+
     /// Neither machine starts a module whose active segment does not fit, and a failure to load is
     /// not kept.
     #[test]
     fn a_module_that_does_not_start_is_not_cached() {
         SystemRuntime::reset_cached_runtimes();
-        let wat = r#"(module (memory (export "memory") 1) (data (i32.const 65536) "x")
-            (func (export "main") (param i32 i32) (result i32) i32.const 0))"#;
-        let wasm = wat::parse_str(wat).unwrap();
+        let wasm = wat::parse_str(NEVER_STARTS).unwrap();
         let compiled = compile_rwasm_maybe_system(&PRECOMPILE_EVM_RUNTIME, &wasm).unwrap();
         let result = SystemRuntime::new(
             Arc::new(compiled.module),
@@ -682,14 +775,14 @@ mod tests {
         // The reload gets a fresh instance: memory does not carry the marker the starved call
         // wrote.
         let mut reloaded = metered_runtime(MARK_AND_SPIN, 10_000_000);
-        assert!(!Arc::ptr_eq(&starved.machine, &reloaded.machine));
+        assert!(!Rc::ptr_eq(&starved.machine, &reloaded.machine));
         assert_eq!(reloaded.execute(), Ok(Outcome::Ended));
         assert_eq!(exit_code(&reloaded), 0);
         assert_eq!(cached(reloaded.key), (true, true));
 
         // A normal exit keeps the instance, so the next call still reuses it.
         let mut reused = metered_runtime(MARK_AND_SPIN, 10_000_000);
-        assert!(Arc::ptr_eq(&reloaded.machine, &reused.machine));
+        assert!(Rc::ptr_eq(&reloaded.machine, &reused.machine));
         assert_eq!(reused.execute(), Ok(Outcome::Ended));
         assert_eq!(exit_code(&reused), 7);
 
