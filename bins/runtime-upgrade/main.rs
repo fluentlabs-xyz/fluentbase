@@ -9,18 +9,17 @@ use ethers::{
     signers::{LocalWallet, Signer},
     types::{transaction::eip2718::TypedTransaction, NameOrAddress, TransactionRequest, U64},
 };
-use fluentbase_runtime::runtime::validate_system_runtime;
 use fluentbase_sdk::{
-    bytes::BytesMut, codec::SolidityABI, crypto::crypto_keccak256, Address, Bytes, B256,
-    PRECOMPILE_EIP2935, PRECOMPILE_EVM_RUNTIME, PRECOMPILE_FEE_MANAGER, PRECOMPILE_NITRO_VERIFIER,
-    PRECOMPILE_RUNTIME_UPGRADE, PRECOMPILE_UNIVERSAL_TOKEN_RUNTIME, PRECOMPILE_WASM_RUNTIME,
-    PRECOMPILE_WEBAUTHN_VERIFIER, U256, UPDATE_GENESIS_PREFIX, WASM_MAX_CODE_SIZE,
+    admit_rwasm_maybe_system, bytes::BytesMut, codec::SolidityABI, crypto::crypto_keccak256,
+    rwasm_core::v2::Module, Address, Bytes, B256, PRECOMPILE_EIP2935, PRECOMPILE_EVM_RUNTIME,
+    PRECOMPILE_FEE_MANAGER, PRECOMPILE_NITRO_VERIFIER, PRECOMPILE_RUNTIME_UPGRADE,
+    PRECOMPILE_UNIVERSAL_TOKEN_RUNTIME, PRECOMPILE_WASM_RUNTIME, PRECOMPILE_WEBAUTHN_VERIFIER,
+    U256, UPDATE_GENESIS_PREFIX, WASM_MAX_CODE_SIZE,
 };
 use reth_chainspec::{
     make_genesis_header, ChainHardforks, EthereumHardfork, ForkCondition, Hardfork,
 };
 use rpassword::read_password;
-use rwasm::RwasmModule;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -475,8 +474,8 @@ fn function_selector(signature: &[u8]) -> [u8; 4] {
 fn load_release_modules(
     genesis: &alloy_genesis::Genesis,
     upgrade_list: &[Address],
-) -> Result<HashMap<Address, RwasmModule>> {
-    let mut rwasm_module_by_address: HashMap<Address, RwasmModule> = HashMap::new();
+) -> Result<HashMap<Address, Module>> {
+    let mut rwasm_module_by_address: HashMap<Address, Module> = HashMap::new();
     for addr in upgrade_list {
         let entry = genesis.alloc.get(addr).ok_or_else(|| {
             anyhow!(
@@ -488,9 +487,9 @@ fn load_release_modules(
             .code
             .as_ref()
             .ok_or_else(|| anyhow!("selected contract {} has no release bytecode", addr))?;
-        let (module, _) = RwasmModule::new_checked(code.as_ref())
+        let module = Module::decode(code.as_ref())
             .with_context(|| format!("malformed rwasm artifact in genesis allocation {}", addr))?;
-        if module.hint_section.is_empty() {
+        if module.source().is_none() {
             bail!("Failed to extract WASM bytecode from {}", addr);
         }
         rwasm_module_by_address.insert(*addr, module);
@@ -530,14 +529,24 @@ fn in_order_of_upgrade(contracts: &HashMap<&'static str, Address>) -> Vec<Addres
     ordered
 }
 
+/// The Wasm that `module` was compiled from. Every module of a release has one; for one of the chain
+/// that has none it is empty, which no release has.
+fn wasm_of(module: &Module) -> &[u8] {
+    module.source().unwrap_or_default()
+}
+
+fn wasm_hash(module: &Module) -> B256 {
+    crypto_keccak256(wasm_of(module))
+}
+
 const VERIFICATION_FAILED: &str = "verification_failed";
 
 /// What an upgrade left on the chain. An older compiler there stores the same Wasm as other rWasm: that is
 /// no failure, but whoever knows the contract by the hash of the release does not find it.
-fn result_of_upgrade(stored: &RwasmModule, released: &RwasmModule) -> &'static str {
+fn result_of_upgrade(stored: &Module, released: &Module) -> &'static str {
     if stored == released {
         "upgraded"
-    } else if stored.hint_section == released.hint_section {
+    } else if stored.source() == released.source() {
         eprintln!("WARNING: the compiler on the chain is another one than that of the release: upgrade PRECOMPILE_RUNTIME_UPGRADE, then this contract again");
         "upgraded_by_another_compiler"
     } else {
@@ -546,7 +555,7 @@ fn result_of_upgrade(stored: &RwasmModule, released: &RwasmModule) -> &'static s
 }
 
 fn preflight_selected_modules(
-    rwasm_module_by_address: &HashMap<Address, RwasmModule>,
+    rwasm_module_by_address: &HashMap<Address, Module>,
     upgrade_list: &[Address],
 ) -> Result<()> {
     for contract in upgrade_list {
@@ -556,20 +565,17 @@ fn preflight_selected_modules(
                 contract
             )
         })?;
-        if module.hint_section.is_empty() {
+        let Some(wasm) = module.source() else {
             bail!(
-                "selected contract {} has an empty Wasm hint section",
+                "selected contract {} does not carry the Wasm it was compiled from",
                 contract
             );
-        }
-        if module.hint_section.len() >= WASM_MAX_CODE_SIZE {
+        };
+        if wasm.len() >= WASM_MAX_CODE_SIZE {
             bail!("selected contract {} exceeds 1MiB", contract);
         }
-        if fluentbase_sdk::is_execute_using_system_runtime(contract) {
-            validate_system_runtime(&module.hint_section, *contract).with_context(|| {
-                format!("selected contract {contract} fails system-runtime validation")
-            })?;
-        }
+        admit_rwasm_maybe_system(contract, module)
+            .with_context(|| format!("the chain does not admit selected contract {contract}"))?;
     }
     Ok(())
 }
@@ -767,7 +773,7 @@ async fn main() -> Result<()> {
                     .get_code(NameOrAddress::Address((*contract.0).into()), None)
                     .await
                     .context("get_code")?;
-                let (onchain_rwasm, _) = RwasmModule::new_checked(on_chain_code.as_ref())
+                let onchain_rwasm = Module::decode(on_chain_code.as_ref())
                     .with_context(|| format!("decoding on-chain rwasm for {}", contract))?;
                 if &onchain_rwasm == new_rwasm {
                     println!("UP-TO-DATE");
@@ -777,7 +783,7 @@ async fn main() -> Result<()> {
                 planned_upgrades.push(PlannedUpgrade {
                     contract_key: contract_key_for(&contracts, contract).to_string(),
                     contract,
-                    wasm_code_hash: crypto_keccak256(new_rwasm.hint_section.as_slice()),
+                    wasm_code_hash: wasm_hash(new_rwasm),
                 });
                 println!("SAFE_PLAN_QUEUED");
             }
@@ -834,7 +840,7 @@ async fn run_upgrade_transactions(
     provider: &Provider<Http>,
     chain_id: u64,
     provenance: &ReleaseProvenance,
-    rwasm_module_by_address: &HashMap<Address, RwasmModule>,
+    rwasm_module_by_address: &HashMap<Address, Module>,
     upgrade_list: Vec<Address>,
     encode_call: impl Fn(Address, &[u8]) -> Vec<u8>,
 ) -> Result<()> {
@@ -854,13 +860,13 @@ async fn run_upgrade_transactions(
         let new_rwasm = rwasm_module_by_address
             .get(&contract)
             .expect("selected modules were preflighted");
-        let expected_hash = crypto_keccak256(new_rwasm.hint_section.as_slice());
+        let expected_hash = wasm_hash(new_rwasm);
 
         let on_chain_code = provider
             .get_code(NameOrAddress::Address((*contract.0).into()), None)
             .await
             .context("get_code")?;
-        let (onchain_rwasm, _) = RwasmModule::new_checked(on_chain_code.as_ref())
+        let onchain_rwasm = Module::decode(on_chain_code.as_ref())
             .with_context(|| format!("decoding on-chain rwasm for {}", contract))?;
         if &onchain_rwasm == new_rwasm {
             manifest.entries.push(UpgradeResultEntry {
@@ -868,16 +874,14 @@ async fn run_upgrade_transactions(
                 expected_hash: hash_hex(expected_hash),
                 transaction_hash: None,
                 receipt_status: None,
-                verified_onchain_hash: Some(hash_hex(crypto_keccak256(
-                    onchain_rwasm.hint_section.as_slice(),
-                ))),
+                verified_onchain_hash: Some(hash_hex(wasm_hash(&onchain_rwasm))),
                 result: "up_to_date",
             });
             println!("UP-TO-DATE");
             continue;
         }
 
-        let data = encode_call(contract, &new_rwasm.hint_section);
+        let data = encode_call(contract, wasm_of(new_rwasm));
         let mut tx = TransactionRequest::new()
             .to(NameOrAddress::Address(
                 (*PRECOMPILE_RUNTIME_UPGRADE.0).into(),
@@ -918,9 +922,9 @@ async fn run_upgrade_transactions(
             .get_code(NameOrAddress::Address((*contract.0).into()), None)
             .await
             .context("get_code")?;
-        let (onchain_rwasm, _) = RwasmModule::new_checked(on_chain_code.as_ref())
+        let onchain_rwasm = Module::decode(on_chain_code.as_ref())
             .with_context(|| format!("decoding post-upgrade on-chain rwasm for {}", contract))?;
-        let verified_hash = crypto_keccak256(onchain_rwasm.hint_section.as_slice());
+        let verified_hash = wasm_hash(&onchain_rwasm);
         let result = result_of_upgrade(&onchain_rwasm, new_rwasm);
         if result == VERIFICATION_FAILED {
             manifest.entries.push(UpgradeResultEntry {
@@ -976,6 +980,14 @@ fn print_result_manifest(manifest: &UpgradeResultManifest<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fluentbase_sdk::{
+        compile_rwasm_maybe_system, import_linker_v1_preview, rwasm_core::v2::Source,
+    };
+
+    fn compile(address: Address, wat: &str) -> Module {
+        let wasm = wat::parse_str(wat).unwrap();
+        compile_rwasm_maybe_system(&address, &wasm).unwrap().module
+    }
 
     fn common_args(argv: &[&str]) -> CommonArgs {
         #[derive(Parser, Debug)]
@@ -1073,23 +1085,38 @@ mod tests {
 
     #[test]
     fn an_upgrade_through_another_compiler_is_told_from_one_that_failed() {
-        let module = |version, wasm: &[u8]| {
-            RwasmModule::from(rwasm::RwasmModuleInner {
-                version,
-                hint_section: wasm.to_vec(),
-                ..Default::default()
-            })
+        let compiled_at = |address, status| {
+            let wat = format!(
+                r#"(module (func (export "main") (param i32 i32) (result i32) i32.const {status}))"#
+            );
+            compile(address, &wat)
         };
-        let released = module(rwasm::RwasmVersion::V3, b"new");
+        let released = compiled_at(PRECOMPILE_EVM_RUNTIME, 1);
         for (stored, result) in [
             (released.clone(), "upgraded"),
+            // the same Wasm in another module, as another compiler makes it
             (
-                module(rwasm::RwasmVersion::V1, b"new"),
+                compiled_at(PRECOMPILE_WASM_RUNTIME, 1),
                 "upgraded_by_another_compiler",
             ),
-            (module(rwasm::RwasmVersion::V3, b"old"), VERIFICATION_FAILED),
+            (compiled_at(PRECOMPILE_EVM_RUNTIME, 2), VERIFICATION_FAILED),
         ] {
             assert_eq!(result_of_upgrade(&stored, &released), result);
+        }
+    }
+
+    /// The chain compiles the Wasm that the tool sends, and has to come to the module of the
+    /// release.
+    #[test]
+    fn the_wasm_of_every_contract_comes_out_of_the_genesis() {
+        let genesis = fluentbase_genesis::local_genesis_from_file();
+        let contracts = in_order_of_upgrade(&contracts_to_upgrade());
+        let modules = load_release_modules(&genesis, &contracts).unwrap();
+        preflight_selected_modules(&modules, &contracts).unwrap();
+        for contract in contracts {
+            let compiled = compile_rwasm_maybe_system(&contract, wasm_of(&modules[&contract]));
+            let released = genesis.alloc[&contract].code.as_ref().unwrap();
+            assert_eq!(compiled.unwrap().bytes, released[..], "{contract}");
         }
     }
 
@@ -1105,43 +1132,37 @@ mod tests {
     }
 
     #[test]
-    fn preflight_fails_when_selected_contract_has_empty_hint_section() {
-        let mut modules = HashMap::new();
-        modules.insert(PRECOMPILE_EVM_RUNTIME, RwasmModule::default());
-
-        let err = preflight_selected_modules(&modules, &[PRECOMPILE_EVM_RUNTIME])
-            .expect_err("empty hint section must fail preflight");
-
-        assert!(err.to_string().contains("empty Wasm hint section"));
-    }
-
-    #[test]
-    fn preflight_rejects_system_runtime_with_trapping_start() {
-        let wasm = wat::parse_str(
-            r#"(module (func $start unreachable) (start $start)
-            (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
-        )
-        .unwrap();
-        let module = rwasm::RwasmModuleBuilder::default()
-            .with_hint_section(&wasm)
-            .build();
-        let modules = HashMap::from([(PRECOMPILE_EVM_RUNTIME, module)]);
-        let err = preflight_selected_modules(&modules, &[PRECOMPILE_EVM_RUNTIME]).unwrap_err();
-        assert!(err.to_string().contains("fails system-runtime validation"));
-    }
-
-    #[test]
-    fn preflight_accepts_valid_system_runtime() {
-        let wasm = wat::parse_str(
-            r#"(module (memory (export "memory") 1)
-            (func (export "main") (param i32 i32) (result i32) i32.const 0))"#,
-        )
-        .unwrap();
-        let module = fluentbase_sdk::compile_rwasm_maybe_system(&PRECOMPILE_EVM_RUNTIME, &wasm)
+    fn preflight_takes_only_a_module_with_its_wasm_that_the_chain_admits() {
+        let main = r#"(func (export "main") (param i32 i32) (result i32) i32.const 0)"#;
+        let contract = PRECOMPILE_EVM_RUNTIME;
+        let good = compile(contract, &format!("(module {main})"));
+        let wasm = good.source().unwrap();
+        let linker = import_linker_v1_preview();
+        let without_wasm = Module::compile(wasm, "main", 1, 9, &linker, None, Source::LeftOut)
             .unwrap()
-            .rwasm_module;
-        let modules = HashMap::from([(PRECOMPILE_EVM_RUNTIME, module)]);
-        preflight_selected_modules(&modules, &[PRECOMPILE_EVM_RUNTIME]).unwrap();
+            .module;
+        let outside = r#"(memory 1) (data (i32.const 65536) "x")"#;
+        let does_not_start = compile(contract, &format!("(module {outside} {main})"));
+        for (module, error) in [
+            (good, None),
+            (
+                without_wasm,
+                Some(format!(
+                    "selected contract {contract} does not carry the Wasm it was compiled from"
+                )),
+            ),
+            (
+                does_not_start,
+                Some(format!(
+                    "the chain does not admit selected contract {contract}: the module does not \
+                     start: out of bounds memory access"
+                )),
+            ),
+        ] {
+            let modules = HashMap::from([(contract, module)]);
+            let result = preflight_selected_modules(&modules, &[contract]);
+            assert_eq!(result.err().map(|err| format!("{err:#}")), error);
+        }
     }
 
     #[test]
