@@ -266,7 +266,7 @@ fluentbase
 
 | Crate | Role |
 |---|---|
-| [`runtime`](crates/runtime) | rWasm execution runtime: syscall dispatch, deterministic fuel, resumable execution, per-code-hash module cache, optional wasmtime AOT |
+| [`runtime`](crates/runtime) | rWasm execution runtime: syscall dispatch, deterministic fuel, resumable execution, per-code-hash module cache, optional Wasmtime for the system runtimes |
 | [`revm`](crates/revm) | REVM integration: frame lifecycle, journal, host-side syscall handling, runtime-owner routing |
 | [`evm`](crates/evm) | Interruptible EVM interpreter used by the delegated EVM runtime |
 | [`node`](crates/node) | Reth node integration: chain specs, consensus, payload builder, launcher |

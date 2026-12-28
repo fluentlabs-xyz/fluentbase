@@ -24,62 +24,41 @@ This import table is part of protocol behavior. Changing it is not a local refac
 
 ## Compilation contract
 
-Fluentbase compilation config defines:
+`crates/types/src/chain_module.rs` is the one place that says how the chain compiles Wasm and what it
+asks of a module that is brought in:
 
-- deploy/main state routing,
-- state selector opcode wiring,
-- entrypoint strictness,
-- memory-page limits,
-- whether engine fuel metering is enabled.
+- the two entries of a module, `deploy` and `main` in this order, and the types their functions have;
+  the runtime picks one by the state of the call,
+- the memory-page limit of a contract and of a system runtime,
+- what a module charges fuel for: a deployed contract for operators and bulk operations, with the
+  linker's prices; the runtimes that the engine meters for their operators; every other contract of the
+  genesis nothing,
+- whether the module carries the Wasm it was compiled from. Those of the genesis and of an upgrade always
+  do: a node with Wasmtime runs the Wasm of a system runtime, and `bins/runtime-upgrade` sends that of a
+  release.
 
-System runtimes and user contracts intentionally compile with different constraints.
+A module that the genesis build or an upgrade installs is held to the same rules by
+`admit_rwasm_maybe_system`. The module alone decides, never the engine of a node.
 
 Syscall fuel procedures (`crates/types/src/block_fuel.rs`) address the metered length parameter by
-its position among the import's parameters. rWasm 0.4.x and the published 0.5.0 crate read that
-position as a raw 32-bit stack depth; rWasm 0.6.0 counts it from the last parameter (`1` is the
-last one), rejects out-of-range positions at compile time (`InvalidSyscallFuelParam`) and meters
-only `i32` parameters. Every metered Fluentbase syscall takes only `i32` parameters, so both rules
-resolve to the same slot and the table is valid under either.
+its position among the import's parameters, counted from the last one (`1`). Every metered Fluentbase
+syscall takes only `i32` parameters.
 
-rWasm 0.6.0 also rejects at compile time what the VM could never run or previously diverged on:
-a function whose frame needs more than `N_MAX_STACK_SIZE` (8192) value-stack slots
-(`StackHeightExceeded`), a table declared above `N_MAX_TABLE_SIZE` (1024) entries
-(`TableSizeExceedsLimit`, previously an empty table on rWasm and a full one on Wasmtime) and a
-module whose compiled code exceeds `max_code_len` (`N_DEFAULT_MAX_CODE_LEN`, 2 Mi instructions;
-`CodeSizeExceeded`). These are admission changes for Wasm deployments and runtime upgrades, so a
-bump that introduces them is verified by replaying every historical runtime-upgrade payload through
-`validate_system_runtime` and by re-executing network history. Contract modules are routed by state
-(`deploy`/`main`), so Fluentbase wraps a precompiled `RwasmModule` in
-`StrategyDefinition::Rwasm { entrypoint_name: None, .. }`, which accepts whichever entrypoint name
-`ContractRuntime` resolves; a module compiled with `CompilationConfig::entrypoint_name` would reject
-any other name with `UnknownExternalFunction` on both backends.
+The compiler refuses what no call could run: a function whose frame needs more than `MAX_STACK_SLOTS`
+registers, a table above `N_MAX_TABLE_SIZE` (1024) entries, code longer than `N_DEFAULT_MAX_CODE_LEN`,
+and a `deploy` or `main` of another type than the host calls. A bump that changes any of this changes
+which Wasm can be deployed.
 
-rWasm 0.7.2 (0.7.1 plus a Wasmtime fix for the stack counters a tail call
-made after a plain call reads) adds `entrypoint_type` to `StrategyDefinition::Rwasm`, the Wasm
-signature a named entrypoint is checked against before it runs; state-routed contracts pass `None`,
-so nothing changes for them. Two execution rules moved for existing bytecode: the interpreter's
-value-stack window is `N_MAX_STACK_SIZE` plus 13 trampoline slots (4 before 0.7.0), and the
-Wasmtime backend traps `StackOverflow` at the interpreter's recursion depth and window instead of
-its native stack, so both flavours stop a call chain at the same frame. Neither is fork-gated; the
-bump is verified by replaying every historical runtime-upgrade payload through
-`validate_system_runtime` on both flavours and by re-executing network history. The compiler
-accepts the wide-arithmetic proposal (opcodes 90-93) unconditionally and nodes before 0.7.0 cannot
-decode those opcodes, so every node must run this release before the WASM runtime or the
-runtime-upgrade guest is rebuilt with an SDK on rWasm 0.7.x, and guests built with
-`-C target-feature=+wide-arithmetic` come only after that. 0.7.1 also emits smaller `StackCheck`
-reservations for functions with dead code and different active-segment table entries, so a module
-compiled by the node differs byte for byte from the same hint compiled by an older on-chain
-compiler; compare upgrade artifacts by hint-section hash, not by full module equality.
-
-The pinned revision numbers the compiler's output in the third byte of a module (`RwasmVersion`): it
-writes `3`, and runs `1`, which every compiler up to 0.7.3 wrote, as before. A stored contract keeps its
-bytes, its hash and its version. The genesis build, the Wasm runtime and the runtime-upgrade contract
-are three compilers, and all five workspaces patch rWasm to one revision, so that the same Wasm gives the
-same bytes wherever it is compiled. Every node, enclave and proving program has to run a release that
-knows a version before a runtime that writes it is activated. To a node that does not know it the module
-is malformed: the deployment or the upgrade fails with `MalformedBuiltinParams`, where the other nodes
-store the contract, and such a contract cannot be read from the state. A program that proves a block must end there
-instead, since newer nodes may know the version.
+The third byte of a module is the version of the compiler's output. Fluentbase runs the register form,
+`2`. The stack form, `1` and `3`, is refused with an error that names it: such a contract has to be
+deployed again, and a genesis built anew. The genesis build, the Wasm runtime and the runtime-upgrade
+contract are three compilers, and all five workspaces patch rWasm to one revision, so that the same Wasm
+gives the same bytes wherever it is compiled. Every node, enclave and proving program has to run a release
+that knows a version before a runtime that writes it is activated. To a node that does not know it the
+module is malformed: the deployment or the upgrade fails with `MalformedBuiltinParams`, where the other
+nodes store the contract, and such a contract cannot be read from the state. A program that proves a block
+must not do that, since newer nodes may know the version: it builds `fluentbase-revm` with the feature
+`proving` and ends without a result.
 
 ---
 
@@ -93,9 +72,11 @@ Fluentbase runtime executor owns:
 
 This is the concrete runtime-host handshake point used in every interruption cycle.
 
-System runtimes are instantiated on Wasmtime through `WasmtimeExecutor::try_new`, so a hint that
-fails to link or instantiate is reported as an `IllegalOpcode` admission error instead of panicking
-the node.
+The interpreter runs every contract, on every node. A system runtime runs on it too, unless
+`fluentbase-runtime` is built with the feature `wasmtime`: then the runtime's source Wasm runs on Wasmtime,
+if compiling it gives the stored module, and Wasmtime takes and starts it. Where it does not, the node
+logs a warning and interprets the module. The stored module is what the chain agreed on; its source only
+stands in for it.
 
 Structured system-runtime outcomes are decoded completely before the host applies their effects.
 Collection counts must fit the remaining encoded body before reservation or iteration; byte payloads
