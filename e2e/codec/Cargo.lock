@@ -3233,7 +3233,7 @@ dependencies = [
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+file:///home/djadjka/Work/rwasm?rev=f6a71c6ff2532a65d51b46e9d86905f1c4787e53#f6a71c6ff2532a65d51b46e9d86905f1c4787e53"
+source = "git+https://github.com/fluentlabs-xyz/rwasm.git?rev=f6a71c6ff2532a65d51b46e9d86905f1c4787e53#f6a71c6ff2532a65d51b46e9d86905f1c4787e53"
 dependencies = [
  "hashbrown 0.17.1",
  "num-derive",

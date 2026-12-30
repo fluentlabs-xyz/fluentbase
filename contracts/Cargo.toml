@@ -20,8 +20,8 @@ fluentbase-build = { path = "../crates/build" }
 fluentbase-sdk = { path = "../crates/sdk", default-features = false }
 fluentbase-evm = { path = "../crates/evm", default-features = false }
 fluentbase-testing = { path = "../crates/testing", default-features = false }
-# revm
-revm-precompile = { git = "https://github.com/fluentlabs-xyz/revm-rwasm.git", branch = "v120-patched", default-features = false }
+# The revm whose account code holds the register form of rWasm.
+revm-precompile = { git = "https://github.com/fluentlabs-xyz/revm-rwasm.git", rev = "6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2", default-features = false }
 # misc
 alloy-json-abi = { version = "1.6.1", features = ["serde_json"] }
 alloy-sol-types = { version = "1.6.1" }
@@ -54,7 +54,7 @@ tiny-keccak = { git = "https://github.com/fluentlabs-xyz/tiny-keccak.git", branc
 
 # The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
 # contract have one revision, and whoever proves the chain's blocks has it too.
-rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
+rwasm = { git = "https://github.com/fluentlabs-xyz/rwasm.git", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
 #bls12_381 = { git = "https://github.com/rwasm-patches/bls12_381.git", branch = "rwasm" }
 # patch revm
 #revm-precompile = { path = "../../revm-rwasm/crates/precompile", default-features = false }
@@ -63,18 +63,3 @@ fluentbase-sdk = { path = "../crates/sdk" }
 fluentbase-evm = { path = "../crates/evm" }
 fluentbase-testing = { path = "../crates/testing" }
 #ecdsa = { path = "../../signatures/ecdsa" }
-
-# The revm whose account code holds the register form of rWasm.
-[patch."https://github.com/fluentlabs-xyz/revm-rwasm.git"]
-revm = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-bytecode = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-context = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-context-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-database = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-database-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-handler = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-inspector = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-interpreter = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-precompile = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-primitives = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-state = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
