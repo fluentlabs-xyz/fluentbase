@@ -20,3 +20,6 @@ pub use metadata::EthereumMetadata;
 pub use revm_interpreter::{gas, InterpreterAction, InterpreterResult};
 pub use types::{ExecutionResult, InterruptingInterpreter};
 pub use utils::evm_gas_params;
+
+#[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
+pub mod by_hand;

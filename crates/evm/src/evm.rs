@@ -167,6 +167,14 @@ impl EthVM {
     {
         let mut sdk = HostWrapperImpl::wrap(sdk);
         let gas_table = &interruptable_gas_table();
+        #[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
+        return crate::by_hand::run(
+            &mut self.interpreter,
+            instruction_table,
+            gas_table,
+            &mut sdk,
+        );
+        #[cfg(not(all(target_os = "zkvm", target_arch = "riscv32")))]
         self.interpreter
             .run_plain(instruction_table, gas_table, &mut sdk)
     }

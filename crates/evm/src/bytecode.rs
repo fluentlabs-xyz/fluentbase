@@ -11,7 +11,7 @@ use revm_bytecode::{Bytecode, JumpTable};
 ///
 /// A jump lands below the code's length, and the longest instruction, `PUSH32` as the last byte,
 /// continues 33 bytes further, at a zero: STOP.
-const PADDING: usize = 33;
+pub(crate) const PADDING: usize = 33;
 
 /// A legacy bytecode
 #[derive(Debug)]
