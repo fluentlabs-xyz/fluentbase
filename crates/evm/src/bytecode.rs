@@ -80,10 +80,10 @@ impl AnalyzedBytecode {
     ///
     /// A jump table of the right size is taken as it is; of any other size, the code is analyzed
     /// again.
-    pub fn deserialize(bytes: &[u8]) -> Result<Self, error::DecodeError> {
+    pub fn deserialize(bytes: &Stored) -> Result<Self, error::DecodeError> {
         // Borrowed, so that a length no input can hold is an error and not an allocation.
-        type Stored<'a> = ([u8; 32], u64, &'a [u8], &'a [u8]);
-        let ((hash, len, bytecode, jump_table), _): (Stored<'_>, usize) =
+        type Fields<'a> = ([u8; 32], u64, &'a [u8], &'a [u8]);
+        let ((hash, len, bytecode, jump_table), _): (Fields<'_>, usize) =
             borrow_decode_from_slice(bytes, bincode::config::legacy())?;
         let hash = B256::from(hash);
         let code_len = usize::try_from(len)
@@ -112,7 +112,10 @@ impl AnalyzedBytecode {
         // old rule for good. Another rule needs another version byte, known to all nodes first.
         // Memory safety does not rest on this, see `into_bytecode`.
         Ok(Self {
+            #[cfg(target_arch = "wasm32")]
             bytecode: Bytes::copy_from_slice(bytecode),
+            #[cfg(not(target_arch = "wasm32"))]
+            bytecode: bytes.slice_ref(bytecode),
             len,
             jump_table: JumpTable::from_slice(jump_table, code_len),
             hash,
@@ -161,9 +164,18 @@ impl AnalyzedBytecode {
     }
 }
 
+/// What [`AnalyzedBytecode::deserialize`] reads. A native build leaves the code a part of it, so that a
+/// frame copies the code once, where `into_bytecode` puts the padding behind it. The Wasm is deployed
+/// and has to keep its bytes, so it copies twice.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Stored = Bytes;
+#[cfg(target_arch = "wasm32")]
+pub type Stored = [u8];
+
 #[cfg(test)]
 mod tests {
     use crate::{bytecode::AnalyzedBytecode, types::InterruptingInterpreter};
+    use bincode::error::DecodeError;
     use fluentbase_sdk::{hex, Bytes, SharedContextInputV1, B256};
     use revm_bytecode::Bytecode;
     use revm_interpreter::{
@@ -191,7 +203,7 @@ mod tests {
         encoded.truncate(40);
         encoded.extend_from_slice(&0u64.to_le_bytes());
         encoded.extend_from_slice(&0u64.to_le_bytes());
-        let analyzed = AnalyzedBytecode::deserialize(&encoded).unwrap();
+        let analyzed = deserialized(&encoded).unwrap();
         let vm = crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), analyzed);
         assert!(vm.interpreter.bytecode.original_byte_slice().is_empty());
     }
@@ -211,6 +223,10 @@ mod tests {
         let analyzed = Bytecode::new_legacy(Bytes::copy_from_slice(code));
         let table = analyzed.legacy_jump_table().unwrap().as_slice().to_vec();
         (analyzed.bytecode().to_vec(), table)
+    }
+
+    fn deserialized(stored: &[u8]) -> Result<AnalyzedBytecode, DecodeError> {
+        AnalyzedBytecode::deserialize(&Bytes::copy_from_slice(stored))
     }
 
     fn serialized(analyzed: &AnalyzedBytecode) -> Vec<u8> {
@@ -334,7 +350,7 @@ mod tests {
             }
             for padded in paddings {
                 let stored = blob(hash, code.len() as u64, &padded, &table);
-                let load = || AnalyzedBytecode::deserialize(&stored).unwrap();
+                let load = || deserialized(&stored).unwrap();
                 assert_eq!(serialized(&load()), stored, "{code:02x?}");
                 assert_eq!((load().as_slice(), load().hash()), (&code[..], hash));
                 let loaded = load().into_bytecode();
@@ -362,7 +378,7 @@ mod tests {
                     padded.resize(code.len() + padding, 0x7f);
                     let table = vec![0xff; table_len];
                     let stored = blob(B256::ZERO, code.len() as u64, &padded, &table);
-                    let load = || AnalyzedBytecode::deserialize(&stored).unwrap();
+                    let load = || deserialized(&stored).unwrap();
                     run(load(), SpecId::AMSTERDAM);
                     if table_len != code.len().div_ceil(8) {
                         let expected = blob(
@@ -384,7 +400,7 @@ mod tests {
                 for table_len in [canonical_table.len(), (len as usize).div_ceil(8)] {
                     let table = vec![0xff; table_len];
                     let stored = blob(B256::ZERO, len, &canonical_padded, &table);
-                    match AnalyzedBytecode::deserialize(&stored) {
+                    match deserialized(&stored) {
                         Ok(loaded) => {
                             assert_eq!(loaded.len() as u64, len);
                             run(loaded, SpecId::AMSTERDAM);
@@ -399,16 +415,13 @@ mod tests {
     #[test]
     fn a_length_that_the_blob_cannot_hold_is_an_error() {
         let stored = blob(B256::ZERO, 1, &[0x5b, 0], &[1]);
-        assert!(AnalyzedBytecode::deserialize(&stored).is_ok());
+        assert!(deserialized(&stored).is_ok());
         // the lengths of the code, of the padded code and of the table
         for at in [32, 40, 50] {
             for len in [4, u32::MAX as u64 + 2, u64::MAX] {
                 let mut forged = stored.clone();
                 forged[at..at + 8].copy_from_slice(&len.to_le_bytes());
-                assert!(
-                    AnalyzedBytecode::deserialize(&forged).is_err(),
-                    "{len} at {at}"
-                );
+                assert!(deserialized(&forged).is_err(), "{len} at {at}");
             }
         }
     }
@@ -420,7 +433,7 @@ mod tests {
         // PUSH1 JUMPDEST, PUSH32 without its data
         let code = [0x60, 0x5b, 0x7f];
         let stored = blob(B256::ZERO, 3, &code, &[0b010]);
-        let loaded = AnalyzedBytecode::deserialize(&stored).unwrap();
+        let loaded = deserialized(&stored).unwrap();
         assert_eq!(serialized(&loaded), stored);
         let bytecode = loaded.into_bytecode();
         let table = bytecode.legacy_jump_table().unwrap();
@@ -442,7 +455,7 @@ mod tests {
         let original_bytecode = AnalyzedBytecode::new(bytecode.into(), B256::ZERO);
         let mut raw = vec![0u8; original_bytecode.hint_size()];
         original_bytecode.serialize(&mut raw).unwrap();
-        let new_bytecode = AnalyzedBytecode::deserialize(&raw).unwrap();
+        let new_bytecode = deserialized(&raw).unwrap();
         assert_eq!(original_bytecode.bytecode, new_bytecode.bytecode);
         assert_eq!(original_bytecode.len, new_bytecode.len);
         assert_eq!(
@@ -464,7 +477,7 @@ mod tests {
         assert!(original_bytecode.jump_table.is_valid(0x039a));
         let mut raw = vec![0u8; original_bytecode.hint_size()];
         original_bytecode.serialize(&mut raw).unwrap();
-        let new_bytecode = AnalyzedBytecode::deserialize(&raw).unwrap();
+        let new_bytecode = deserialized(&raw).unwrap();
         assert!(new_bytecode.jump_table.is_valid(0x039a));
     }
 }
