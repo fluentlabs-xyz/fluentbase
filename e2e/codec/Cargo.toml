@@ -27,4 +27,4 @@ proptest = "1.5"
 [patch.crates-io]
 # The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
 # contract have one revision, and whoever proves the chain's blocks has it too.
-rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
+rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "291f40c520738a255456ca92bf24bbae95ef1ef6" }

@@ -12427,7 +12427,7 @@ dependencies = [
 [[package]]
 name = "revm"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "revm-bytecode",
  "revm-context",
@@ -12445,7 +12445,7 @@ dependencies = [
 [[package]]
 name = "revm-bytecode"
 version = "43.0.0"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "bitvec",
  "phf 0.14.0",
@@ -12457,7 +12457,7 @@ dependencies = [
 [[package]]
 name = "revm-context"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "bitvec",
  "cfg-if",
@@ -12473,7 +12473,7 @@ dependencies = [
 [[package]]
 name = "revm-context-interface"
 version = "43.0.2"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "alloy-eip2930",
  "alloy-eip7702",
@@ -12488,7 +12488,7 @@ dependencies = [
 [[package]]
 name = "revm-database"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "alloy-eips 2.5.0",
  "derive_more 2.1.1",
@@ -12503,7 +12503,7 @@ dependencies = [
 [[package]]
 name = "revm-database-interface"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "auto_impl",
  "either",
@@ -12516,7 +12516,7 @@ dependencies = [
 [[package]]
 name = "revm-handler"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "auto_impl",
  "derive-where",
@@ -12534,7 +12534,7 @@ dependencies = [
 [[package]]
 name = "revm-inspector"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "auto_impl",
  "either",
@@ -12574,7 +12574,7 @@ dependencies = [
 [[package]]
 name = "revm-interpreter"
 version = "43.0.2"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "revm-bytecode",
  "revm-context-interface",
@@ -12586,7 +12586,7 @@ dependencies = [
 [[package]]
 name = "revm-precompile"
 version = "43.0.3"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -12612,7 +12612,7 @@ dependencies = [
 [[package]]
 name = "revm-primitives"
 version = "43.0.0"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "alloy-primitives",
  "once_cell",
@@ -12622,7 +12622,7 @@ dependencies = [
 [[package]]
 name = "revm-state"
 version = "43.0.1"
-source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=3785c50644507bf4b947e9a428f20c1431db7740#3785c50644507bf4b947e9a428f20c1431db7740"
+source = "git+file:///home/djadjka/Work/fb/v2-src/revm-rwasm?rev=16d8d445ae8e336cf09e8f5a30324e2f5cd63e97#16d8d445ae8e336cf09e8f5a30324e2f5cd63e97"
 dependencies = [
  "alloy-eip7928 0.4.11",
  "bitflags 2.11.1",
@@ -13065,7 +13065,7 @@ dependencies = [
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+file:///home/djadjka/Work/rwasm?rev=f6a71c6ff2532a65d51b46e9d86905f1c4787e53#f6a71c6ff2532a65d51b46e9d86905f1c4787e53"
+source = "git+file:///home/djadjka/Work/rwasm?rev=291f40c520738a255456ca92bf24bbae95ef1ef6#291f40c520738a255456ca92bf24bbae95ef1ef6"
 dependencies = [
  "hashbrown 0.17.1",
  "lru 0.19.2",

@@ -65,20 +65,20 @@ codegen-units = 1
 [patch.crates-io]
 # The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
 # contract have one revision, and whoever proves the chain's blocks has it too.
-rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
+rwasm = { git = "file:///home/djadjka/Work/rwasm", rev = "291f40c520738a255456ca92bf24bbae95ef1ef6" }
 
 # The revm whose account code holds the register form of rWasm.
 [patch."https://github.com/fluentlabs-xyz/revm-rwasm.git"]
-revm = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-bytecode = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-context = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-context-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-database = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-database-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-handler = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-inspector = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-interpreter = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-precompile = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-primitives = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-state = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
-revm-statetest-types = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "3785c50644507bf4b947e9a428f20c1431db7740" }
+revm = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-bytecode = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-context = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-context-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-database = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-database-interface = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-handler = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-inspector = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-interpreter = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-precompile = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-primitives = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-state = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
+revm-statetest-types = { git = "file:///home/djadjka/Work/fb/v2-src/revm-rwasm", rev = "16d8d445ae8e336cf09e8f5a30324e2f5cd63e97" }
