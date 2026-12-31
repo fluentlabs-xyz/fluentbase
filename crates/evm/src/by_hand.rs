@@ -31,6 +31,7 @@ const KNOWN_OPCODES: [bool; 256] = {
     let mut known = [false; 256];
     let single = [
         ADD,
+        MUL,
         SUB,
         SIGNEXTEND,
         LT,
@@ -117,6 +118,9 @@ struct State {
     input: *const u8,
     /// At how many places a word can be read.
     input_last: usize,
+    /// More words of the loop's own, and registers that it keeps here.
+    upper: [u32; 8],
+    kept: [u32; 2],
 }
 
 const _: () = {
@@ -125,6 +129,7 @@ const _: () = {
     assert!(offset_of!(State, scratch) == 96);
     assert!(offset_of!(State, instruction) == 128);
     assert!(offset_of!(State, input_last) == 176);
+    assert!(offset_of!(State, kept) == 212);
     // a word of the stack is where the instructions of 256 bits can take it
     assert!(align_of::<U256>() >= 4);
 };
@@ -177,6 +182,8 @@ static PLACE: Place = Place {
         memory_price: 0,
         input: ptr::null(),
         input_last: 0,
+        upper: [0; 8],
+        kept: [0; 2],
     }),
 };
 
