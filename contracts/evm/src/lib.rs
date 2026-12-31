@@ -33,8 +33,8 @@ use spin::{Mutex, MutexGuard, Once};
 
 /// A saved EthVM context we store between calls
 #[inline(never)]
-fn lock_evm_context<'a>() -> MutexGuard<'a, HashMap<u32, EthVM>> {
-    static SAVED_EVM_CONTEXT: Once<Mutex<HashMap<u32, EthVM>>> = Once::new();
+fn lock_evm_context<'a>() -> MutexGuard<'a, Frames> {
+    static SAVED_EVM_CONTEXT: Once<Mutex<Frames>> = Once::new();
     let mutex =
         SAVED_EVM_CONTEXT.call_once(|| Mutex::new(HashMap::with_capacity(N_MAX_RECURSION_DEPTH)));
     if mutex.is_locked() {
@@ -59,7 +59,7 @@ pub(crate) fn evm_bytecode_from_metadata(metadata: &Bytes) -> Option<AnalyzedByt
 }
 
 fn try_restore_interrupted_evm_context<'a, SDK: SystemAPI>(
-    context: &'a mut MutexGuard<HashMap<u32, EthVM>>,
+    context: &'a mut MutexGuard<Frames>,
     sdk: &mut SDK,
 ) -> Option<&'a mut EthVM> {
     // A special case when runtime returns an interruption with missing runtime data (like balances or storage)
@@ -102,7 +102,7 @@ fn try_restore_interrupted_evm_context<'a, SDK: SystemAPI>(
 /// then commits the resulting runtime bytecode to metadata.
 pub fn deploy_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
     let mut cached_state = lock_evm_context();
-    let evm = match try_restore_interrupted_evm_context(&mut cached_state, sdk) {
+    let evm: &mut EthVM = match try_restore_interrupted_evm_context(&mut cached_state, sdk) {
         None => {
             let evm_bytecode_init = sdk.bytes_input();
             // Don't let anyone bypass this check by wrapping EVM bytecode into WASM bytecode
@@ -114,7 +114,7 @@ pub fn deploy_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
             let analyzed_bytecode = AnalyzedBytecode::new(evm_bytecode_init.clone(), B256::ZERO);
             let eth_vm = EthVM::new(sdk.context(), Bytes::new(), analyzed_bytecode);
             // Push a new EthVM frame (new frame is created)
-            _ = cached_state.insert(sdk.unique_key(), eth_vm);
+            _ = cached_state.insert(sdk.unique_key(), eth_vm.into());
             cached_state.get_mut(&sdk.unique_key()).unwrap()
         }
         Some(evm) => evm,
@@ -175,7 +175,7 @@ pub fn deploy_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
 #[inline(never)]
 pub fn main_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
     let mut cached_state = lock_evm_context();
-    let evm = match try_restore_interrupted_evm_context(&mut cached_state, sdk) {
+    let evm: &mut EthVM = match try_restore_interrupted_evm_context(&mut cached_state, sdk) {
         None => {
             let metadata = sdk.contract_metadata();
             let contract_input = sdk.bytes_input();
@@ -185,7 +185,7 @@ pub fn main_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
             };
             let eth_vm = EthVM::new(sdk.context(), contract_input, analyzed_bytecode);
             // Push a new EthVM frame (new frame is created)
-            _ = cached_state.insert(sdk.unique_key(), eth_vm);
+            _ = cached_state.insert(sdk.unique_key(), eth_vm.into());
             cached_state.get_mut(&sdk.unique_key()).unwrap()
         }
         Some(evm) => evm,
@@ -249,3 +249,10 @@ static ALLOCATOR: ::fluentbase_sdk::BlockListAllocator = ::fluentbase_sdk::Block
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(dead_code)]
 fn main() {}
+
+/// The frames that wait. The Wasm moves a whole frame into the map and out of it. It is deployed, so it
+/// keeps that; every other build moves a pointer.
+#[cfg(target_arch = "wasm32")]
+type Frames = HashMap<u32, EthVM>;
+#[cfg(not(target_arch = "wasm32"))]
+type Frames = HashMap<u32, alloc::boxed::Box<EthVM>>;

@@ -15,7 +15,7 @@ pub use state::lock_state_context;
 pub struct SystemContextImpl<API> {
     native_sdk: API,
     state: HeldState,
-    interruption: Option<Bytes>,
+    interruption: Option<Request>,
     metadata: Option<Bytes>,
 }
 
@@ -92,7 +92,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
         if exit_code == ExitCode::InterruptionCalled {
             let interruption = interruption.unwrap();
             state.remember();
-            native_sdk.write(&interruption);
+            native_sdk.write(&encoded(&interruption));
             exit_code
         } else {
             let (storage, logs, touched_storage_slots) = state.storage.into_diff();
@@ -303,7 +303,7 @@ impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
             state,
             fuel16_ptr: 0,
         };
-        _ = self.interruption.insert(syscall_params.encode().into());
+        _ = self.interruption.insert(request(syscall_params));
         // We must save input, otherwise it will be destructed (we store it inside
         //  the recoverable state, the one we don't free)
         _ = self.state.intermediary_input.insert(input);
@@ -341,6 +341,7 @@ impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
 
 /// The carrier for a runtime that is compiled into the program which executes the block: what `new`
 /// and `finalize` do, with structures in place of encoded bytes and without a collection.
+#[cfg(not(target_arch = "wasm32"))]
 impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
     /// Starts a frame.
     pub fn start(
@@ -370,55 +371,71 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
         }
     }
 
-    /// Ends the run of the runtime: with the frame's outcome, or with its request, whose `input` is
-    /// then a range of the bytes beside it. The frame of a request waits.
-    #[allow(clippy::type_complexity)]
-    pub fn end(
-        self,
-        result: Result<(), ExitCode>,
-    ) -> (
-        API,
-        Result<RuntimeExecutionOutcomeV1, (SyscallInvocationParams, Bytes)>,
-    ) {
-        let exit_code = result.err().unwrap_or(ExitCode::Ok);
-        let SystemContextImpl {
-            native_sdk,
-            state,
-            interruption,
-            metadata,
-        } = self;
-        if exit_code == ExitCode::InterruptionCalled {
-            let mut params = interruption
-                .and_then(|encoded| SyscallInvocationParams::decode(&encoded))
-                .expect("a run that ends with a request has made one");
-            let bytes = state
-                .intermediary_input
-                .clone()
-                .expect("a request keeps its bytes");
-            // The request names its bytes by their address, which means nothing to the caller.
-            let base = bytes.as_ptr() as usize;
-            params.input = params
-                .input
-                .start
-                .checked_sub(base)
-                .zip(params.input.end.checked_sub(base))
-                .filter(|(start, end)| start <= end && *end <= bytes.len())
-                .map(|(start, end)| start..end)
-                .expect("a request names the bytes it keeps");
-            state.remember();
-            (native_sdk, Err((params, bytes)))
-        } else {
-            let (storage, logs, touched_storage_slots) = state.storage.into_diff();
-            let outcome = RuntimeExecutionOutcomeV1 {
-                exit_code,
-                output: state.output.into(),
-                storage: Some(storage),
-                logs,
-                new_metadata: metadata,
-                touched_storage_slots: Some(touched_storage_slots),
-                transfers: state.transfers,
-            };
-            (native_sdk, Ok(outcome))
+    /// What the runtime charges its fuel to.
+    pub fn native_sdk(&self) -> &API {
+        &self.native_sdk
+    }
+
+    /// The request that a run has ended with. Its `input` is a range of the bytes beside it.
+    ///
+    /// # Panics
+    ///
+    /// The run has made none.
+    pub fn take_request(&mut self) -> (SyscallInvocationParams, Bytes) {
+        let request = self.interruption.take();
+        let mut params = request.expect("a run that ends with a request has made one");
+        let bytes = self.state.intermediary_input.take();
+        let bytes = bytes.expect("a request keeps its bytes");
+        // It names all of them, by their address, which means nothing to the caller.
+        params.input = 0..bytes.len();
+        (params, bytes)
+    }
+
+    /// Leaves the frame waiting for the answer to its request, which [`Self::resume`] brings.
+    pub fn wait(self) {
+        self.state.remember();
+    }
+
+    /// Ends the frame.
+    pub fn end(self, result: Result<(), ExitCode>) -> RuntimeExecutionOutcomeV1 {
+        let state = self.state;
+        let (storage, logs, touched_storage_slots) = state.storage.into_diff();
+        RuntimeExecutionOutcomeV1 {
+            exit_code: result.err().unwrap_or(ExitCode::Ok),
+            output: state.output.into(),
+            storage: Some(storage),
+            logs,
+            new_metadata: self.metadata,
+            touched_storage_slots: Some(touched_storage_slots),
+            transfers: state.transfers,
         }
     }
+}
+
+/// A request until the run ends. The Wasm encodes it at once and is deployed, so it keeps that; every
+/// other build has the structure.
+#[cfg(target_arch = "wasm32")]
+type Request = Bytes;
+#[cfg(not(target_arch = "wasm32"))]
+type Request = SyscallInvocationParams;
+
+// The order of the functions in the Wasm, and with it the bytes, is another where the compiler
+// decides this.
+#[cfg(target_arch = "wasm32")]
+#[inline(always)]
+fn request(params: SyscallInvocationParams) -> Request {
+    params.encode().into()
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn request(params: SyscallInvocationParams) -> Request {
+    params
+}
+
+#[cfg(target_arch = "wasm32")]
+fn encoded(request: &Request) -> &[u8] {
+    request
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn encoded(request: &Request) -> Vec<u8> {
+    request.encode()
 }
