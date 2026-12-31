@@ -391,6 +391,12 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
         (params, bytes)
     }
 
+    /// Goes on with this frame, which has had the answer to its request in place, as [`Self::resume`]
+    /// does with one that waits.
+    pub fn answer(&mut self, outcome: RuntimeInterruptionOutcomeV1) {
+        self.state.interruption_outcome = Some(outcome);
+    }
+
     /// Leaves the frame waiting for the answer to its request, which [`Self::resume`] brings.
     pub fn wait(self) {
         self.state.remember();

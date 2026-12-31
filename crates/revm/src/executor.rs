@@ -1,6 +1,6 @@
 use crate::{
     api::RwasmFrame,
-    built_in::process_built_in_run,
+    built_in::{process_built_in_run, Caller},
     eip2935::eip2935_compute_storage_keys,
     inspector::inspect_syscall,
     stored_module::module_to_store,
@@ -204,7 +204,7 @@ pub(crate) fn run_rwasm_loop<CTX: ContextTr, INSP: Inspector<CTX>>(
 fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
     frame: &mut RwasmFrame,
     ctx: &mut CTX,
-    inspector: Option<&mut INSP>,
+    mut inspector: Option<&mut INSP>,
 ) -> Result<NextAction, ContextError<<CTX::Db as Database>::Error>> {
     let interpreter = &mut frame.interpreter;
     let is_create: bool = matches!(frame.input, FrameInput::Create(..));
@@ -302,13 +302,19 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
     let code_hash = interpreter.bytecode.hash();
     let built_in = |hash| Some((hash, built_in(&effective_bytecode_address, hash)?));
     if let Some((code_hash, runtime)) = code_hash.and_then(built_in) {
-        let run = runtime.start(Frame {
+        let start = Frame {
             code_hash,
             is_create,
             metadata: ownable_account_metadata.unwrap_or_default(),
             input,
             context: context_input,
-        });
+        };
+        let mut root = Caller {
+            frame,
+            ctx,
+            inspector: inspector.as_deref_mut(),
+        };
+        let run = runtime.start(start, &mut root);
         return process_built_in_run(frame, ctx, inspector, run);
     }
 
@@ -506,7 +512,7 @@ pub(crate) fn execute_rwasm_resume<CTX: ContextTr, INSP: Inspector<CTX>>(
     frame: &mut RwasmFrame,
     ctx: &mut CTX,
     interruption_outcome: SystemInterruptionOutcome,
-    inspector: Option<&mut INSP>,
+    mut inspector: Option<&mut INSP>,
 ) -> Result<NextAction, ContextError<<CTX::Db as Database>::Error>> {
     let SystemInterruptionOutcome {
         inputs,
@@ -541,52 +547,29 @@ pub(crate) fn execute_rwasm_resume<CTX: ContextTr, INSP: Inspector<CTX>>(
             frame.interpreter.gas,
         ));
     };
-    // Convert REVM gas accounts into runtime fuel units.
-    let fuel_consumed = result.gas.total_gas_spent().saturating_mul(FUEL_DENOM_RATE);
-    let fuel_refunded = result
-        .gas
-        .refunded()
-        .checked_mul(FUEL_DENOM_RATE as i64)
-        .unwrap_or(i64::MAX);
-
-    // Map REVM instruction result to runtime exit codes.
-    //
-    // Safety notes:
-    // - We can safely convert into i32 here (exit codes are constrained by design).
-    // - We avoid passing through arbitrary REVM error codes except OOG-class errors.
-    let exit_code: ExitCode = match result.result {
-        return_ok!() => ExitCode::Ok,
-        return_revert!() => ExitCode::Panic,
-        err => exit_code_from_instruction_result(err),
-    };
+    let outcome = runtime_answer(result, halted_frame);
 
     if let Some(runtime) = built_in {
         let answer = Answer {
             is_create: matches!(frame.input, FrameInput::Create(..)),
-            outcome: RuntimeInterruptionOutcomeV1 {
-                halted_frame,
-                output: result.output,
-                fuel_consumed,
-                fuel_refunded,
-                exit_code,
-            },
+            outcome,
         };
-        let run = BuiltInRuntime::<SharedContextInputV1>::resume(&runtime, answer);
+        let mut root = Caller {
+            frame,
+            ctx,
+            inspector: inspector.as_deref_mut(),
+        };
+        let run = BuiltInRuntime::<SharedContextInputV1>::resume(&runtime, answer, &mut root);
         return process_built_in_run(frame, ctx, inspector, run);
     }
 
+    let (fuel_consumed, fuel_refunded) = (outcome.fuel_consumed, outcome.fuel_refunded);
+    let exit_code = outcome.exit_code;
     let outcome: Vec<u8> = if is_execute_using_system_runtime(&effective_bytecode_address) {
-        let outcome = RuntimeInterruptionOutcomeV1 {
-            halted_frame,
-            output: result.output,
-            fuel_consumed,
-            fuel_refunded,
-            exit_code,
-        };
         bincode::encode_to_vec(&outcome, bincode::config::legacy()).unwrap()
     } else {
         // `Bytes` hands its buffer back without copying when nothing else references it.
-        result.output.into()
+        outcome.output.into()
     };
 
     // Resume inside the runtime.
@@ -654,6 +637,39 @@ pub(crate) fn execute_rwasm_resume<CTX: ContextTr, INSP: Inspector<CTX>>(
     }
 
     Ok(result)
+}
+
+/// What the runtime gets for an interruption that ended so.
+pub(crate) fn runtime_answer(
+    result: ExecutionResult,
+    halted_frame: bool,
+) -> RuntimeInterruptionOutcomeV1 {
+    // Convert REVM gas accounts into runtime fuel units.
+    let fuel_consumed = result.gas.total_gas_spent().saturating_mul(FUEL_DENOM_RATE);
+    let fuel_refunded = result
+        .gas
+        .refunded()
+        .checked_mul(FUEL_DENOM_RATE as i64)
+        .unwrap_or(i64::MAX);
+
+    // Map REVM instruction result to runtime exit codes.
+    //
+    // Safety notes:
+    // - We can safely convert into i32 here (exit codes are constrained by design).
+    // - We avoid passing through arbitrary REVM error codes except OOG-class errors.
+    let exit_code: ExitCode = match result.result {
+        return_ok!() => ExitCode::Ok,
+        return_revert!() => ExitCode::Panic,
+        err => exit_code_from_instruction_result(err),
+    };
+
+    RuntimeInterruptionOutcomeV1 {
+        halted_frame,
+        output: result.output,
+        fuel_consumed,
+        fuel_refunded,
+        exit_code,
+    }
 }
 
 /// Drops the runtime a guest suspended under `exit_code`, if that exit code is a call id.
