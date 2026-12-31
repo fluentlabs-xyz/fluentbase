@@ -585,7 +585,7 @@ mod tests {
     /// The trust that `deserialize` describes: nothing but the account's code hash and the
     /// runtime that wrote the blob stands between a false mark and a jump into push data.
     #[test]
-    fn stored_jump_table_is_taken_without_analysis_and_stored_padding_is_not() {
+    fn a_stored_jump_table_is_taken_without_analysis() {
         // PUSH1 JUMPDEST, PUSH32 without its data
         let code = [0x60, 0x5b, 0x7f];
         let stored = blob(B256::ZERO, 3, &code, &[0b010]);

@@ -391,6 +391,8 @@ impl<API: Host> SystemContextImpl<API> {
 
     /// The request that a run has ended with. Its `input` is a range of the bytes beside it.
     ///
+    /// From then on `finalize` has none to write: it takes the address of the bytes, which is gone.
+    ///
     /// # Panics
     ///
     /// The run has made none.
