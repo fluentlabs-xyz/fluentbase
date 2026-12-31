@@ -99,9 +99,9 @@ impl AnalyzedBytecode {
                 hash,
             ));
         }
-        // SECURITY: whether a jump is valid is taken here from the stored table, unchecked. A
-        // false mark would run push data as code, and a missing one would fail a valid jump. The
-        // trust rests on two things:
+        // SECURITY: that a mark is a JUMPDEST, and no mark none, is taken here from the stored
+        // table, unchecked. A false mark would run push data as code, where `by_hand` even takes
+        // the byte for a JUMPDEST unread; a missing one would fail a valid jump. This rests on:
         // - the account's code hash covers the whole blob, table included, so neither a caller
         //   nor a prover can offer another table for an account;
         // - only this crate's canonical analysis writes the blob: at contract creation, in the

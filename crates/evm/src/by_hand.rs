@@ -4,7 +4,9 @@
 //! the first that it leaves: one that it does not know, that fails, or that needs more memory than
 //! the buffer has. That one is done by revm's own [`step`](Interpreter::step), which gives every
 //! failure its name and asks the host. So the loop decides nothing alone: what it does is what `step`
-//! would have done, and the state is revm's own at each border.
+//! would have done, and the state is revm's own at each border. One thing it takes on trust where
+//! `step` looks: a byte that the jump table marks is a JUMPDEST, by what
+//! [`AnalyzedBytecode::deserialize`](crate::bytecode::AnalyzedBytecode::deserialize) rests on.
 //!
 //! The program that links this crate gives the function, and with it holds to [`State`]: only its
 //! machine has instructions of 256 bits. In our programs it is `evm_loop.s` of their `openvm` crate.
@@ -238,6 +240,10 @@ impl ByHand {
 
     /// Runs from the next instruction on, and leaves `interpreter` in front of the first that is to be
     /// done by `step`. That can be the next one.
+    ///
+    /// # Panics
+    ///
+    /// Panics where the buffer of the memory does not begin at a word.
     ///
     /// # Safety
     ///
