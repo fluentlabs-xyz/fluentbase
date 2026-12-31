@@ -7,10 +7,7 @@ use bincode::{borrow_decode_from_slice, enc::write::SliceWriter, encode_into_wri
 use fluentbase_sdk::{Bytes, B256};
 use revm_bytecode::{Bytecode, JumpTable};
 
-/// Zero bytes that follow the code when it runs, whatever padding is stored with it.
-///
-/// A jump lands below the code's length, and the longest instruction, `PUSH32` as the last byte,
-/// continues 33 bytes further, at a zero: STOP.
+/// So much can be read behind a code that runs: the data of PUSH32 as its last byte, and a STOP.
 pub(crate) const PADDING: usize = 33;
 
 /// A legacy bytecode
@@ -23,9 +20,9 @@ pub struct LegacyBytecode {
 #[derive(Debug)]
 /// Bytecode plus metadata required by the interpreter.
 pub struct AnalyzedBytecode {
-    /// A padded bytecode as it is stored (length might be different). Its padding is only kept to
-    /// be written back unchanged: it is part of what the account's code hash covers.
-    bytecode: Bytes,
+    /// A padded bytecode as it is stored (length might be different). Its padding is written back
+    /// unchanged: it is part of what the account's code hash covers.
+    bytecode: Padded,
     /// An original bytecode len (w/o padding)
     len: u64,
     /// Jump table for JUMPDEST checks
@@ -48,7 +45,10 @@ impl AnalyzedBytecode {
         // analyze_legacy directly leaves it empty, which new_analyzed rejects.
         let analyzed = Bytecode::new_legacy(bytecode);
         Self {
+            #[cfg(target_arch = "wasm32")]
             bytecode: analyzed.bytecode().clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            bytecode: analyzed.bytecode().clone().into(),
             len,
             jump_table: analyzed.legacy_jump_table().unwrap().clone(),
             hash,
@@ -99,31 +99,31 @@ impl AnalyzedBytecode {
                 hash,
             ));
         }
-        // SECURITY: that a mark is a JUMPDEST, and no mark none, is taken here from the stored
-        // table, unchecked. A false mark would run push data as code, where `by_hand` even takes
-        // the byte for a JUMPDEST unread; a missing one would fail a valid jump. This rests on:
-        // - the account's code hash covers the whole blob, table included, so neither a caller
-        //   nor a prover can offer another table for an account;
-        // - only this crate's canonical analysis writes the blob: at contract creation, in the
-        //   genesis build and in the host's upgrade of an EVM contract. Whoever may replace the
-        //   EVM runtime could write a false one, but could as well run any code.
-        // So the rule for what marks a JUMPDEST may never change under
-        // `ETHEREUM_METADATA_VERSION_ANALYZED`: tables written before the change would keep the
-        // old rule for good. Another rule needs another version byte, known to all nodes first.
-        // Memory safety does not rest on this, see `into_bytecode`.
+        // SECURITY: that a mark is a JUMPDEST, and no mark none, is taken here from the stored table,
+        // unchecked, and `in_place` takes the stored padding. A false mark would run push data as code,
+        // where `by_hand` even takes the byte for a JUMPDEST unread; a missing one fails a valid jump.
+        // - It holds, for the account's code hash covers the whole blob: nobody can offer another.
+        // - Only this crate's canonical analysis writes it: at a creation, in the genesis build, in the
+        //   host's upgrade of an EVM contract. Who may replace the runtime could as well run any code.
+        // So what marks a JUMPDEST may never change under `ETHEREUM_METADATA_VERSION_ANALYZED`: tables
+        // from before would keep the old rule. A new one needs a version byte that all nodes know.
         Ok(Self {
             #[cfg(target_arch = "wasm32")]
             bytecode: Bytes::copy_from_slice(bytecode),
             #[cfg(not(target_arch = "wasm32"))]
-            bytecode: bytes.slice_ref(bytecode),
+            bytecode: Padded::within(bytes, bytecode),
             len,
             jump_table: JumpTable::from_slice(jump_table, code_len),
             hash,
         })
     }
 
-    /// Restore executable bytecode, followed by fresh padding.
+    /// Restore executable bytecode: `in_place`, or as a copy with fresh padding.
     pub(crate) fn into_bytecode(self) -> Bytecode {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytecode) = self.in_place() {
+            return bytecode;
+        }
         let len = self.len();
         let mut padded = Vec::with_capacity(len + PADDING);
         padded.extend_from_slice(self.as_slice());
@@ -164,13 +164,106 @@ impl AnalyzedBytecode {
     }
 }
 
-/// What [`AnalyzedBytecode::deserialize`] reads. A native build leaves the code a part of it, so that a
-/// frame copies the code once, where `into_bytecode` puts the padding behind it. The Wasm is deployed
-/// and has to keep its bytes, so it copies twice.
+// The Wasm is deployed and the line numbers of this file are in its panics, so what only another build
+// has stands behind everything that can panic there.
+
+/// What [`AnalyzedBytecode::deserialize`] reads. A native build leaves the code a part of it, and
+/// runs it there where `into_bytecode` allows. The Wasm has to keep its bytes, so it copies the code
+/// twice.
 #[cfg(not(target_arch = "wasm32"))]
 pub type Stored = Bytes;
 #[cfg(target_arch = "wasm32")]
 pub type Stored = [u8];
+
+/// A code with its padding.
+#[cfg(target_arch = "wasm32")]
+type Padded = Bytes;
+
+/// A code with its padding, and what is stored behind them.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+struct Padded {
+    /// From the first byte of the code to the end of what it is stored in.
+    stored: Bytes,
+    len: usize,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use super::{Bytes, Padded, PADDING};
+    use core::ops::{Deref, RangeTo};
+
+    impl From<Bytes> for Padded {
+        fn from(padded: Bytes) -> Self {
+            let len = padded.len();
+            Self {
+                stored: padded,
+                len,
+            }
+        }
+    }
+
+    impl Deref for Padded {
+        type Target = [u8];
+
+        fn deref(&self) -> &[u8] {
+            &self.stored[..self.len]
+        }
+    }
+
+    impl Padded {
+        /// The part `padded` of `stored`.
+        pub(super) fn within(stored: &Bytes, padded: &[u8]) -> Self {
+            let begin = padded.as_ptr().addr().checked_sub(stored.as_ptr().addr());
+            let end = begin.and_then(|begin| begin.checked_add(padded.len()));
+            let begin = begin.filter(|_| end.is_some_and(|end| end <= stored.len()));
+            Self {
+                stored: stored.slice(begin.expect("`padded` is a part of `stored`")..),
+                len: padded.len(),
+            }
+        }
+
+        pub(super) fn slice(&self, range: RangeTo<usize>) -> Bytes {
+            self.stored.slice(range)
+        }
+
+        /// The first `len` bytes, which are the code, with the [`PADDING`] bytes that are stored
+        /// behind them, if the code can run there: something ends it, a stored padding or a zero of
+        /// its own; all of the padding is zeros; and so many bytes are stored behind it.
+        pub(super) fn with_what_ends_it(&self, len: usize) -> Option<Bytes> {
+            let ends = self.last() == Some(&0) && self[len..].iter().all(|byte| *byte == 0);
+            let end = len.checked_add(PADDING)?;
+            (ends && end <= self.stored.len()).then(|| self.stored.slice(..end))
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AnalyzedBytecode {
+    /// The bytecode where it is stored, if it can run there.
+    ///
+    /// SECURITY: not all of the [`PADDING`] bytes behind it are zeros then. The analysis stores as
+    /// many as the last instruction can need, often one, and the length of the jump table and the
+    /// table follow. That a run stops in front of these, and so reads nothing outside of the
+    /// metadata, rests on what the marks of the table rest on, see `deserialize`: only the canonical
+    /// analysis writes the blob, and the account's code hash covers it. No cheap look at the end can
+    /// tell: whether its last bytes are an instruction or the data of a push, only the analysis
+    /// knows. A blob without padding whose last zero is such data would run into the table, where the
+    /// chain stops at the end of the code.
+    ///
+    /// "As the last instruction can need" is said for Osaka, which the interpreter is pinned to. In a
+    /// later fork DUPN, SWAPN and EXCHANGE have a byte of data, for which older analyses stored no
+    /// zero.
+    fn in_place(&self) -> Option<Bytecode> {
+        let len = self.len();
+        let stored = self.bytecode.with_what_ends_it(len)?;
+        // SAFETY: `new_analyzed` needs padding that no instruction reads past. A jump is valid only
+        // below the bit length of the table, which is `len`. The instruction that runs off the code
+        // reads at most `PADDING` bytes behind it, which are there, and the next one is a STOP in the
+        // canonical padding, by what is said above.
+        Some(unsafe { Bytecode::new_analyzed(stored, len, self.jump_table.clone()) })
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -227,6 +320,19 @@ mod tests {
 
     fn deserialized(stored: &[u8]) -> Result<AnalyzedBytecode, DecodeError> {
         AnalyzedBytecode::deserialize(&Bytes::copy_from_slice(stored))
+    }
+
+    /// Whether the code of this blob runs in the blob itself.
+    fn runs_in_place(blob: &[u8]) -> bool {
+        let stored = Bytes::copy_from_slice(blob);
+        let bytecode = AnalyzedBytecode::deserialize(&stored)
+            .unwrap()
+            .into_bytecode();
+        let code = bytecode.bytecode().as_ptr();
+        // behind the hash and the two lengths
+        let is_there = code == stored[48..].as_ptr();
+        assert_eq!(is_there, stored.as_ptr_range().contains(&code));
+        is_there
     }
 
     fn serialized(analyzed: &AnalyzedBytecode) -> Vec<u8> {
@@ -329,9 +435,12 @@ mod tests {
         // code that ends inside a PUSH, after none, some and all but one of its data
         for push in 0x60..=0x7fu8 {
             for data in [0, (push as usize - 0x60) / 2, push as usize - 0x60] {
-                codes.push([vec![0x5b, push], vec![0x5b; data]].concat());
+                for before in [1, 184] {
+                    codes.push([vec![0x5b; before], vec![push], vec![0x5b; data]].concat());
+                }
             }
         }
+        codes.extend((0xe6..=0xe8).map(|last| [vec![0x5b; 200], vec![last]].concat()));
         for _ in 0..5_000 {
             let len = random.below(90);
             codes.push(random.code(len));
@@ -356,7 +465,10 @@ mod tests {
                 let loaded = load().into_bytecode();
                 assert_eq!(loaded.legacy_jump_table().unwrap().as_slice(), &table[..]);
                 assert_eq!(loaded.original_byte_slice(), &code[..]);
-                for spec in [SpecId::OSAKA, SpecId::AMSTERDAM] {
+                // no zero is stored for the immediate that Amsterdam gives the last instruction
+                let is_older = padded != canonical(&code).0 && runs_in_place(&stored);
+                let later = (!is_older).then_some(SpecId::AMSTERDAM);
+                for spec in [SpecId::OSAKA].into_iter().chain(later) {
                     let analyzed = AnalyzedBytecode::new(code.clone().into(), hash);
                     assert_eq!(run(load(), spec), run(analyzed, spec), "{code:02x?}");
                 }
@@ -379,6 +491,7 @@ mod tests {
                     let table = vec![0xff; table_len];
                     let stored = blob(B256::ZERO, code.len() as u64, &padded, &table);
                     let load = || deserialized(&stored).unwrap();
+                    assert!(!runs_in_place(&stored));
                     run(load(), SpecId::AMSTERDAM);
                     if table_len != code.len().div_ceil(8) {
                         let expected = blob(
@@ -395,7 +508,10 @@ mod tests {
                     }
                 }
             }
-            // a length below the real one cuts code and table, one above it needs stored bytes
+            // A length below the real one cuts code and table, one above it needs stored bytes. Some
+            // of these run in the blob, and break the trust that its zeros were written for this
+            // length: where the length takes in all of them, the last may be data of a push, and
+            // nothing but a zero in the length of the table ends the run.
             for len in 0..canonical_padded.len() as u64 + 3 {
                 for table_len in [canonical_table.len(), (len as usize).div_ceil(8)] {
                     let table = vec![0xff; table_len];
@@ -409,6 +525,46 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_code_runs_in_its_blob_only_where_what_lies_behind_it_ends_it() {
+        let in_place = |code: &[u8], padding: &[u8]| {
+            let (_, table) = canonical(code);
+            let padded = [code, padding].concat();
+            let stored = blob(B256::ZERO, code.len() as u64, &padded, &table);
+            let load = || deserialized(&stored).unwrap();
+            assert_eq!(serialized(&load()), stored);
+            let copy = AnalyzedBytecode::new(Bytes::copy_from_slice(code), B256::ZERO);
+            assert_eq!(
+                run(load(), SpecId::OSAKA),
+                run(copy, SpecId::OSAKA),
+                "{code:02x?} and {padding:02x?}"
+            );
+            runs_in_place(&stored)
+        };
+        // Ends in a push without some of its data. The table has 24 bytes or more, its length eight.
+        for push in 0x60..=0x7fu8 {
+            let all = usize::from(push - 0x5f);
+            for data in [0, (all - 1) / 2, all - 1] {
+                let code = [&[0x5b; 184][..], &[push], &[0x5b; 32][..data]].concat();
+                let (padded, _) = canonical(&code);
+                assert_eq!(padded.len() - code.len(), all - data + 1);
+                assert!(in_place(&code, &padded[code.len()..]), "{push:#x} {data}");
+            }
+        }
+        // one zero, the length of the table and the table: 32 bytes, then 33
+        assert!(!in_place(&[0x5b; 184], &[0]));
+        assert!(in_place(&[0x5b; 185], &[0]));
+        // a STOP of its own, for which no padding is stored
+        let stops = [&[0x5b; 200][..], &[0]].concat();
+        assert!(in_place(&stops, &[]));
+        // Nothing ends the code, which would go on in the length of the table: 127, a PUSH32.
+        assert!(!in_place(&[0x5b; 1_016], &[]));
+        // Padding that the chain does not run, though its last byte is a zero, or all behind the first.
+        for padding in [&[0x5b][..], &[0x60, 0], &[0, 0x5b], &[0x7f; 40]] {
+            assert!(!in_place(&[0x5b; 1_016], padding), "{padding:02x?}");
         }
     }
 
@@ -456,7 +612,7 @@ mod tests {
         let mut raw = vec![0u8; original_bytecode.hint_size()];
         original_bytecode.serialize(&mut raw).unwrap();
         let new_bytecode = deserialized(&raw).unwrap();
-        assert_eq!(original_bytecode.bytecode, new_bytecode.bytecode);
+        assert_eq!(original_bytecode.bytecode[..], new_bytecode.bytecode[..]);
         assert_eq!(original_bytecode.len, new_bytecode.len);
         assert_eq!(
             original_bytecode.jump_table.as_slice(),
