@@ -31,6 +31,10 @@ use crate::{
     opcodes::{interruptable_gas_table, interruptable_instruction_table},
     types::{ExecutionResult, InterruptingInterpreter, InterruptionExtension},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{host::HostWrapper, types::InterruptionOutcome};
+#[cfg(not(target_arch = "wasm32"))]
+use fluentbase_sdk::system::RuntimeInterruptionOutcomeV1;
 use fluentbase_sdk::{Bytes, ContextReader, SystemAPI, FUEL_DENOM_RATE};
 use revm_interpreter::{
     interpreter::{ExtBytecode, RuntimeFlags},
@@ -154,7 +158,8 @@ impl EthVM {
         }
     }
 
-    /// Executes 1 step of the interpreter run.
+    /// Executes 1 step of the interpreter run: up to the end of the frame or a request that the host does
+    /// not answer in place.
     /// Returns EVM result plus precise gas/fuel accounting.
     #[inline]
     pub fn run_step<'a, SDK>(
@@ -167,16 +172,58 @@ impl EthVM {
     {
         let mut sdk = HostWrapperImpl::wrap(sdk);
         let gas_table = &interruptable_gas_table();
-        #[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
-        return crate::by_hand::run(
-            &mut self.interpreter,
-            instruction_table,
-            gas_table,
-            &mut sdk,
+        #[cfg(target_arch = "wasm32")]
+        return self
+            .interpreter
+            .run_plain(instruction_table, gas_table, &mut sdk);
+        #[cfg(not(target_arch = "wasm32"))]
+        loop {
+            #[cfg(all(target_os = "zkvm", target_arch = "riscv32"))]
+            let action = crate::by_hand::run(
+                &mut self.interpreter,
+                instruction_table,
+                gas_table,
+                &mut sdk,
+            );
+            #[cfg(not(all(target_os = "zkvm", target_arch = "riscv32")))]
+            let action = self
+                .interpreter
+                .run_plain(instruction_table, gas_table, &mut sdk);
+            if !matches!(action, InterpreterAction::SystemInterruption) {
+                return action;
+            }
+            // DANGER: first the gas of what ran in front of the request, as ahead of a wait. The host
+            // looks at what the frame has left.
+            self.sync_evm_gas(sdk.sdk_mut());
+            let Some(outcome) = sdk.sdk_mut().answered_in_place() else {
+                return action;
+            };
+            self.go_on_with(outcome);
+        }
+    }
+
+    /// Gives the frame an answer that it did not have to wait for, as the runtime contract does with
+    /// every other.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn go_on_with(&mut self, outcome: RuntimeInterruptionOutcomeV1) {
+        // Osaka has no state-gas reservoir.
+        let mut gas = Gas::new_spent_with_reservoir(outcome.fuel_consumed / FUEL_DENOM_RATE, 0);
+        gas.record_refund(outcome.fuel_refunded / FUEL_DENOM_RATE as i64);
+        assert!(
+            self.interpreter
+                .gas
+                .record_regular_cost(gas.total_gas_spent()),
+            "evm: an answer in place costs more than the frame has"
         );
-        #[cfg(not(all(target_os = "zkvm", target_arch = "riscv32")))]
-        self.interpreter
-            .run_plain(instruction_table, gas_table, &mut sdk)
+        // DANGER: the host has charged this already. What is not committed here it would charge once
+        // more with the next request.
+        self.interpreter.extend.committed_gas = self.interpreter.gas;
+        self.interpreter.extend.interruption_outcome = Some(InterruptionOutcome {
+            output: outcome.output,
+            gas,
+            exit_code: outcome.exit_code,
+            halted_frame: outcome.halted_frame,
+        });
     }
 
     /// Commit interpreter gas deltas to the host (fuel) and snapshot the state.

@@ -112,7 +112,7 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
     }
 }
 
-impl<API: NativeAPI + CryptoAPI> SharedAPI for SystemContextImpl<API> {
+impl<API: Host> SharedAPI for SystemContextImpl<API> {
     fn context(&self) -> impl ContextReader {
         &self.state.context
     }
@@ -261,7 +261,7 @@ impl<API: NativeAPI + CryptoAPI> SharedAPI for SystemContextImpl<API> {
     }
 }
 
-impl<API: NativeAPI + CryptoAPI> StorageAPI for SystemContextImpl<API> {
+impl<API: Host> StorageAPI for SystemContextImpl<API> {
     fn write_storage(&mut self, slot: U256, value: U256) -> SyscallResult<()> {
         self.state.storage.write_storage(slot, value);
         // Note: Storage write here can't fail, that's why we always return `Ok`
@@ -279,7 +279,7 @@ impl<API: NativeAPI + CryptoAPI> StorageAPI for SystemContextImpl<API> {
     }
 }
 
-impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
+impl<API: Host> SystemAPI for SystemContextImpl<API> {
     fn take_interruption_outcome(&mut self) -> Option<RuntimeInterruptionOutcomeV1> {
         self.state.interruption_outcome.take()
     }
@@ -313,6 +313,19 @@ impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
         self.state.unique_key
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answered_in_place(&mut self) -> Option<RuntimeInterruptionOutcomeV1> {
+        let (params, bytes) = self.take_request();
+        match self.native_sdk.answer(params, bytes) {
+            Ok(outcome) => Some(outcome),
+            Err((params, bytes)) => {
+                self.interruption = Some(params);
+                self.state.intermediary_input = Some(bytes);
+                None
+            }
+        }
+    }
+
     fn write_contract_metadata(&mut self, metadata: Bytes) {
         _ = self.metadata.insert(metadata);
     }
@@ -342,7 +355,7 @@ impl<API: NativeAPI + CryptoAPI> SystemAPI for SystemContextImpl<API> {
 /// The carrier for a runtime that is compiled into the program which executes the block: what `new`
 /// and `finalize` do, with structures in place of encoded bytes and without a collection.
 #[cfg(not(target_arch = "wasm32"))]
-impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
+impl<API: Host> SystemContextImpl<API> {
     /// Starts a frame.
     pub fn start(
         native_sdk: API,
@@ -389,12 +402,6 @@ impl<API: NativeAPI + CryptoAPI> SystemContextImpl<API> {
         // It names all of them, by their address, which means nothing to the caller.
         params.input = 0..bytes.len();
         (params, bytes)
-    }
-
-    /// Goes on with this frame, which has had the answer to its request in place, as [`Self::resume`]
-    /// does with one that waits.
-    pub fn answer(&mut self, outcome: RuntimeInterruptionOutcomeV1) {
-        self.state.interruption_outcome = Some(outcome);
     }
 
     /// Leaves the frame waiting for the answer to its request, which [`Self::resume`] brings.
@@ -444,4 +451,39 @@ fn encoded(request: &Request) -> &[u8] {
 #[cfg(not(target_arch = "wasm32"))]
 fn encoded(request: &Request) -> Vec<u8> {
     request.encode()
+}
+
+/// What a system runtime asks of its host while it runs. `new` and `finalize` carry the rest.
+pub trait Host {
+    /// Charges the frame.
+    ///
+    /// # Panics
+    ///
+    /// It ends the program where the frame has not so much fuel.
+    fn charge_fuel(&self, fuel: u64);
+
+    /// The fuel that is left.
+    fn fuel(&self) -> u64;
+
+    /// Answers a request while the runtime waits, or gives it back. `params.input` is a range of `bytes`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answer(
+        &self,
+        params: SyscallInvocationParams,
+        bytes: Bytes,
+    ) -> Result<RuntimeInterruptionOutcomeV1, (SyscallInvocationParams, Bytes)> {
+        Err((params, bytes))
+    }
+}
+
+impl<API: NativeAPI + CryptoAPI> Host for API {
+    #[inline(always)]
+    fn charge_fuel(&self, fuel: u64) {
+        NativeAPI::charge_fuel(self, fuel);
+    }
+
+    #[inline(always)]
+    fn fuel(&self) -> u64 {
+        NativeAPI::fuel(self)
+    }
 }

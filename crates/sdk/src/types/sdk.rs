@@ -162,6 +162,13 @@ pub trait SystemAPI: SharedAPI {
 
     fn unique_key(&self) -> u32;
 
+    /// The answer to the request that was made last, if the host gives it while the runtime waits here.
+    /// If not, the request stays as it was. The deployed runtimes have no such host.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answered_in_place(&mut self) -> Option<RuntimeInterruptionOutcomeV1> {
+        None
+    }
+
     fn write_contract_metadata(&mut self, metadata: Bytes);
 
     fn contract_metadata(&self) -> Bytes;
