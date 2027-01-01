@@ -113,3 +113,7 @@ impl<Context> BuiltInRuntime<Context> for Never {
 pub fn built_in(_address: &Address, _code_hash: B256) -> Option<Never> {
     None
 }
+
+/// Whoever holds the codes of a block has let go of some, between two transactions. A built-in runtime
+/// that keeps something of the codes that it ran drops it.
+pub fn forget_codes() {}

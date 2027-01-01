@@ -164,17 +164,17 @@ impl AnalyzedBytecode {
     }
 }
 
-/// What [`AnalyzedBytecode::deserialize`] reads. A native build leaves the code a part of it, so that a
-/// frame copies the code once, where `into_bytecode` puts the padding behind it. The Wasm is deployed
-/// and has to keep its bytes, so it copies twice.
+/// What [`AnalyzedBytecode::deserialize`] reads. A native build leaves the code a part of it, so that
+/// the code is copied once, where `into_bytecode` puts the padding behind it. The Wasm is deployed and
+/// has to keep its bytes, so it copies twice.
 #[cfg(not(target_arch = "wasm32"))]
 pub type Stored = Bytes;
 #[cfg(target_arch = "wasm32")]
 pub type Stored = [u8];
 
 #[cfg(test)]
-mod tests {
-    use crate::{bytecode::AnalyzedBytecode, types::InterruptingInterpreter};
+pub(crate) mod tests {
+    use crate::{bytecode::AnalyzedBytecode, ready::ReadyCode, types::InterruptingInterpreter};
     use bincode::error::DecodeError;
     use fluentbase_sdk::{hex, Bytes, SharedContextInputV1, B256};
     use revm_bytecode::Bytecode;
@@ -189,7 +189,11 @@ mod tests {
     #[test]
     fn empty_bytecode_can_initialize_the_interpreter() {
         let analyzed = AnalyzedBytecode::new(Bytes::new(), B256::ZERO);
-        let vm = crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), analyzed);
+        let vm = crate::evm::EthVM::new(
+            SharedContextInputV1::default(),
+            Bytes::new(),
+            analyzed.into(),
+        );
         assert!(vm.interpreter.bytecode.original_byte_slice().is_empty());
     }
 
@@ -204,12 +208,16 @@ mod tests {
         encoded.extend_from_slice(&0u64.to_le_bytes());
         encoded.extend_from_slice(&0u64.to_le_bytes());
         let analyzed = deserialized(&encoded).unwrap();
-        let vm = crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), analyzed);
+        let vm = crate::evm::EthVM::new(
+            SharedContextInputV1::default(),
+            Bytes::new(),
+            analyzed.into(),
+        );
         assert!(vm.interpreter.bytecode.original_byte_slice().is_empty());
     }
 
     /// The stored form, with every field as given.
-    fn blob(hash: B256, len: u64, padded: &[u8], table: &[u8]) -> Vec<u8> {
+    pub(crate) fn blob(hash: B256, len: u64, padded: &[u8], table: &[u8]) -> Vec<u8> {
         let mut blob = hash.to_vec();
         blob.extend(len.to_le_bytes());
         blob.extend((padded.len() as u64).to_le_bytes());
@@ -219,7 +227,7 @@ mod tests {
         blob
     }
 
-    fn canonical(code: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn canonical(code: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let analyzed = Bytecode::new_legacy(Bytes::copy_from_slice(code));
         let table = analyzed.legacy_jump_table().unwrap().as_slice().to_vec();
         (analyzed.bytecode().to_vec(), table)
@@ -238,9 +246,12 @@ mod tests {
     /// Runs the code instruction by instruction and checks that each one lies, with its
     /// immediate, inside the code and its padding. Returns (pc, opcode, gas, stack) of each step
     /// and how the run ended.
-    fn run(analyzed: AnalyzedBytecode, spec: SpecId) -> (Vec<(usize, u8, u64, usize)>, String) {
+    pub(crate) fn run(
+        code: impl Into<ReadyCode>,
+        spec: SpecId,
+    ) -> (Vec<(usize, u8, u64, usize)>, String) {
         let mut vm =
-            crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), analyzed);
+            crate::evm::EthVM::new(SharedContextInputV1::default(), Bytes::new(), code.into());
         vm.interpreter.runtime_flag.spec_id = spec;
         vm.interpreter.gas = Gas::new(3000);
         let end = vm.interpreter.bytecode.bytecode().len();
@@ -280,7 +291,7 @@ mod tests {
     }
 
     /// Xorshift: the same codes on every run.
-    struct Random(u64);
+    pub(crate) struct Random(pub(crate) u64);
 
     impl Random {
         fn next(&mut self) -> u64 {
@@ -295,7 +306,7 @@ mod tests {
         }
 
         /// Code that jumps a lot, into push data and past its end too.
-        fn code(&mut self, len: usize) -> Vec<u8> {
+        pub(crate) fn code(&mut self, len: usize) -> Vec<u8> {
             let mut code = vec![];
             while code.len() < len {
                 match self.below(8) {

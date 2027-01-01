@@ -50,6 +50,7 @@ Key types and modules:
 - utils.rs: helper utilities: `interrupt_into_action` (creates a `SystemInterruption`), `sync_evm_gas` (keeps host and
   interpreter gas in lock‑step), and memory helpers.
 - bytecode.rs: `AnalyzedBytecode`, including jump table analysis and compact serialization.
+- ready.rs, in native builds: `ReadyCodes`, which keeps codes ready to run from one frame of a block to the next.
 - host.rs: `HostWrapperImpl` bridges the host `SharedAPI` to revm’s Host trait.
 
 By default the interpreter uses `SpecId::PRAGUE`.

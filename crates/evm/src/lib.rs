@@ -11,6 +11,8 @@ mod evm;
 pub mod host;
 mod metadata;
 pub mod opcodes;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ready;
 pub mod types;
 mod utils;
 

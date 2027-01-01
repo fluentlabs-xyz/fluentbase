@@ -25,14 +25,17 @@
 //!
 //! When bumping this, bump [`crate::evm_gas_params`] to match — opcode availability and the gas
 //! schedule must describe the same fork.
+#[cfg(target_arch = "wasm32")]
+use crate::bytecode::AnalyzedBytecode as Code;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ready::ReadyCode as Code;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{host::HostWrapper, types::InterruptionOutcome};
 use crate::{
-    bytecode::AnalyzedBytecode,
     host::HostWrapperImpl,
     opcodes::{interruptable_gas_table, interruptable_instruction_table},
     types::{ExecutionResult, InterruptingInterpreter, InterruptionExtension},
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{host::HostWrapper, types::InterruptionOutcome};
 #[cfg(not(target_arch = "wasm32"))]
 use fluentbase_sdk::system::RuntimeInterruptionOutcomeV1;
 use fluentbase_sdk::{Bytes, ContextReader, SystemAPI, FUEL_DENOM_RATE};
@@ -53,12 +56,9 @@ unsafe impl Send for EthVM {}
 
 impl EthVM {
     /// Create a new VM instance bound to the given context and input.
-    /// The bytecode must be pre-analyzed (jump table + hash preserved).
-    pub fn new(
-        context_input: impl ContextReader,
-        input: Bytes,
-        analyzed_bytecode: AnalyzedBytecode,
-    ) -> Self {
+    /// The code must be pre-analyzed (jump table + hash preserved). A native build takes one that is
+    /// ready to run, which other frames may run too; the Wasm is deployed and makes it ready here.
+    pub fn new(context_input: impl ContextReader, input: Bytes, code: Code) -> Self {
         // Initialize context params and inputs
         let inputs_impl = InputsImpl {
             target_address: context_input.contract_address(),
@@ -73,8 +73,8 @@ impl EthVM {
         };
         let is_static = context_input.contract_is_static();
         let gas_limit = context_input.contract_gas_limit();
-        let code_hash = analyzed_bytecode.hash();
-        let bytecode = analyzed_bytecode.into_bytecode();
+        let code_hash = code.hash();
+        let bytecode = code.into_bytecode();
         let bytecode = ExtBytecode::new_with_hash(bytecode, code_hash);
         let gas = Gas::new(gas_limit);
         let interpreter = Interpreter {

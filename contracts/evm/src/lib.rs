@@ -112,7 +112,7 @@ pub fn deploy_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
             }
             // Create new analyzed EVM bytecode
             let analyzed_bytecode = AnalyzedBytecode::new(evm_bytecode_init.clone(), B256::ZERO);
-            let eth_vm = EthVM::new(sdk.context(), Bytes::new(), analyzed_bytecode);
+            let eth_vm = EthVM::new(sdk.context(), Bytes::new(), analyzed_bytecode.into());
             // Push a new EthVM frame (new frame is created)
             _ = cached_state.insert(sdk.unique_key(), eth_vm.into());
             cached_state.get_mut(&sdk.unique_key()).unwrap()
@@ -180,10 +180,10 @@ pub fn main_entry<SDK: SystemAPI>(sdk: &mut SDK) -> Result<(), ExitCode> {
             let metadata = sdk.contract_metadata();
             let contract_input = sdk.bytes_input();
             // Decode EVM bytecode from metadata
-            let Some(analyzed_bytecode) = evm_bytecode_from_metadata(&metadata) else {
+            let Some(code) = code_from_metadata(&metadata) else {
                 unreachable!("evm: a valid metadata must be provided")
             };
-            let eth_vm = EthVM::new(sdk.context(), contract_input, analyzed_bytecode);
+            let eth_vm = EthVM::new(sdk.context(), contract_input, code);
             // Push a new EthVM frame (new frame is created)
             _ = cached_state.insert(sdk.unique_key(), eth_vm.into());
             cached_state.get_mut(&sdk.unique_key()).unwrap()
@@ -256,3 +256,22 @@ fn main() {}
 type Frames = HashMap<u32, EthVM>;
 #[cfg(not(target_arch = "wasm32"))]
 type Frames = HashMap<u32, alloc::boxed::Box<EthVM>>;
+
+/// The codes that are ready to run, for a program that executes a block: it puts a store here when the
+/// block begins and takes it away when it ends. Without one nothing is kept, as in the Wasm, whose
+/// instance knows of no block.
+#[cfg(not(target_arch = "wasm32"))]
+pub static READY_CODES: Mutex<Option<fluentbase_evm::ready::ReadyCodes>> = Mutex::new(None);
+
+/// The code of a frame, which runs on a copy with fresh padding: one of its own, or the one that
+/// [`READY_CODES`] has of this metadata.
+#[cfg(not(target_arch = "wasm32"))]
+fn code_from_metadata(metadata: &Bytes) -> Option<fluentbase_evm::ready::ReadyCode> {
+    let make = || evm_bytecode_from_metadata(metadata).map(Into::into);
+    match &mut *READY_CODES.lock() {
+        Some(codes) => codes.of(metadata, make),
+        None => make(),
+    }
+}
+#[cfg(target_arch = "wasm32")]
+use evm_bytecode_from_metadata as code_from_metadata;
