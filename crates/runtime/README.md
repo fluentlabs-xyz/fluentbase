@@ -113,5 +113,4 @@ hash only for the identical immutable allocation owned by the active catalogue; 
 be hashed normally. Allocation addresses are cache keys only and never enter consensus state.
 
 While the scope runs, `add_verified_code` and `forget_verified_code` let its owner hold codes for a
-part of the run only. `remember_code` keeps the length and the kind of a code that was hashed in the
-run also after the code is forgotten, and `known_code` gives them to whoever needs no more than that.
+part of the run only.
