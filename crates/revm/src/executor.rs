@@ -2,6 +2,7 @@ use crate::{
     api::RwasmFrame,
     built_in::{process_built_in_run, Caller},
     eip2935::eip2935_compute_storage_keys,
+    gas::sload_cost,
     inspector::inspect_syscall,
     stored_module::module_to_store,
     syscall::{execute_rwasm_interruption, DefaultRuntimeExecutorMemoryReader, MemoryReaderTr},
@@ -372,11 +373,7 @@ fn execute_rwasm_frame<CTX: ContextTr, INSP: Inspector<CTX>>(
             match state_load {
                 // We have enough gas to execute the cold sload
                 Ok(data) => {
-                    let gas_cost = if data.is_cold {
-                        ctx.cfg().gas_params().cold_storage_cost()
-                    } else {
-                        ctx.cfg().gas_params().warm_storage_read_cost()
-                    };
+                    let gas_cost = sload_cost(ctx.cfg().gas_params(), data.is_cold);
                     // We charge for gas in advance because we don't charge inside system contracts.
                     // Note: this SLOAD-priced preload is the *only* storage gas charged for
                     // system-runtime writes — see the FLU-1160 note above the `sstore` commit

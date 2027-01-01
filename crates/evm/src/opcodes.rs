@@ -936,14 +936,8 @@ mod native {
             return None;
         }
         let sdk = context.host.sdk_mut();
-        // DANGER: first the gas of what ran in front, as `sync_evm_gas` of `EthVM` charges it ahead of a
-        // request. That one cannot be shared: in a function of its own it changes the deployed Wasm.
-        let committed = &mut interpreter.extend.committed_gas;
-        let in_front = committed
-            .remaining()
-            .saturating_sub(interpreter.gas.remaining());
-        sdk.charge_fuel(in_front.saturating_mul(FUEL_DENOM_RATE));
-        *committed = interpreter.gas;
+        // DANGER: first the gas of what ran in front, as ahead of a request.
+        commit_gas!(interpreter, sdk);
         let (was, cost) = sdk.slot_in_place(slot, value)?;
         assert!(
             interpreter.gas.record_regular_cost(cost),

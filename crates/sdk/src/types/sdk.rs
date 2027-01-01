@@ -171,7 +171,8 @@ pub trait SystemAPI: SharedAPI {
 
     /// Reads a slot of the frame's contract, or writes `value` there, as the request for it does. It gives
     /// what the slot had, which says nothing for a write, and the gas that the host has charged for it.
-    /// None where only the request can say how it goes: the host has done nothing then.
+    /// None where only the request can say how it goes: the host has done nothing then. A state without an
+    /// answer ends the program.
     ///
     /// All fuel up to here has to be charged before.
     #[cfg(not(target_arch = "wasm32"))]

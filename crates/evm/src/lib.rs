@@ -7,6 +7,7 @@ extern crate core;
 
 pub mod bytecode;
 
+#[macro_use]
 mod evm;
 pub mod host;
 mod metadata;

@@ -43,6 +43,21 @@ use revm_interpreter::{
 };
 use revm_primitives::hardfork::SpecId;
 
+/// Charges the host for what ran since it was last told of the gas, and remembers that it knows.
+///
+/// A macro and no function: a function that [`crate::opcodes`] shares changes the deployed Wasm.
+macro_rules! commit_gas {
+    ($interpreter:expr, $sdk:expr) => {
+        let gas = &$interpreter.gas;
+        let committed_gas = &mut $interpreter.extend.committed_gas;
+        let remaining_diff = committed_gas.remaining().saturating_sub(gas.remaining());
+        if remaining_diff != 0 {
+            $sdk.charge_fuel(remaining_diff.saturating_mul(FUEL_DENOM_RATE));
+            *committed_gas = *gas;
+        }
+    };
+}
+
 /// EVM interpreter wrapper running with an interruption extension.
 pub struct EthVM {
     pub interpreter: Interpreter<InterruptingInterpreter>,
@@ -228,18 +243,6 @@ impl EthVM {
 
     /// Commit interpreter gas deltas to the host (fuel) and snapshot the state.
     pub fn sync_evm_gas<SDK: SystemAPI>(&mut self, sdk: &mut SDK) {
-        let (gas, committed_gas) = (
-            &self.interpreter.gas,
-            &mut self.interpreter.extend.committed_gas,
-        );
-        let remaining_diff = committed_gas.remaining().saturating_sub(gas.remaining());
-        // If there is nothing to commit/charge, then just ignore it
-        if remaining_diff == 0 {
-            return;
-        }
-        // Charge gas from the runtime
-        sdk.charge_fuel(remaining_diff.saturating_mul(FUEL_DENOM_RATE));
-        // Remember new committed gas
-        *committed_gas = *gas;
+        commit_gas!(self.interpreter, sdk);
     }
 }
