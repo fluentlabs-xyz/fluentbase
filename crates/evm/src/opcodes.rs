@@ -836,17 +836,20 @@ pub use native::{interruptable_gas_table, interruptable_instruction_table};
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::{
-        build_gas_table, build_instruction_table, HostWrapperImpl, Instruction, InstructionContext,
-        InstructionExecResult, InstructionResult, InterruptingInterpreter, SystemAPI,
+        build_gas_table, build_instruction_table, HostWrapper, HostWrapperImpl, Instruction,
+        InstructionContext, InstructionExecResult, InstructionResult, InterruptingInterpreter,
+        SystemAPI, U256,
     };
+    use fluentbase_sdk::{SharedAPI, FUEL_DENOM_RATE};
 
     type InstructionTable<'a, SDK> =
         [Instruction<InterruptingInterpreter, HostWrapperImpl<'a, SDK>>; 256];
 
-    /// The instructions of [`build_instruction_table`], with `swap` for SWAP1 to SWAP16.
+    /// The instructions of [`build_instruction_table`], with `swap` for SWAP1 to SWAP16 and with the
+    /// two of storage that ask the host without a request where they can.
     pub const fn interruptable_instruction_table<'a, SDK: SystemAPI>(
     ) -> &'a InstructionTable<'a, SDK> {
-        const { &with_swaps(build_instruction_table::<SDK>()) }
+        const { &with_our_own(build_instruction_table::<SDK>()) }
     }
 
     /// The charges of [`build_gas_table`].
@@ -854,7 +857,7 @@ mod native {
         const { &build_gas_table() }
     }
 
-    const fn with_swaps<SDK: SystemAPI>(
+    const fn with_our_own<SDK: SystemAPI>(
         mut table: InstructionTable<'_, SDK>,
     ) -> InstructionTable<'_, SDK> {
         use revm_bytecode::opcode::*;
@@ -874,6 +877,8 @@ mod native {
         table[SWAP14 as usize] = Instruction::new(swap::<14, _>);
         table[SWAP15 as usize] = Instruction::new(swap::<15, _>);
         table[SWAP16 as usize] = Instruction::new(swap::<16, _>);
+        table[SLOAD as usize] = Instruction::new(sload);
+        table[SSTORE as usize] = Instruction::new(sstore);
         table
     }
 
@@ -888,6 +893,65 @@ mod native {
         };
         words.swap(below, below + N);
         Ok(())
+    }
+
+    /// SLOAD whose slot the host reads at once. Every other, and each that can fail, is the one that
+    /// makes a request.
+    fn sload<SDK: SystemAPI>(
+        mut context: InstructionContext<'_, HostWrapperImpl<'_, SDK>, InterruptingInterpreter>,
+    ) -> InstructionExecResult {
+        if let [.., slot] = context.interpreter.stack.data()[..] {
+            if let Some(value) = slot_in_place(&mut context, slot, None) {
+                let top = context.interpreter.stack.data_mut().last_mut();
+                *top.expect("the slot is there") = value;
+                return Ok(());
+            }
+        }
+        super::sload(context)
+    }
+
+    /// SSTORE as [`sload`] is.
+    fn sstore<SDK: SystemAPI>(
+        mut context: InstructionContext<'_, HostWrapperImpl<'_, SDK>, InterruptingInterpreter>,
+    ) -> InstructionExecResult {
+        if let [.., value, slot] = context.interpreter.stack.data()[..] {
+            if slot_in_place(&mut context, slot, Some(value)).is_some() {
+                let stack = context.interpreter.stack.data_mut();
+                stack.truncate(stack.len() - 2);
+                return Ok(());
+            }
+        }
+        super::sstore(context)
+    }
+
+    /// What the host does with the slot without a request, and the gas of it. None if it has done
+    /// nothing, and where the instruction runs for the second time, with the answer to its request.
+    fn slot_in_place<SDK: SystemAPI>(
+        context: &mut InstructionContext<'_, HostWrapperImpl<'_, SDK>, InterruptingInterpreter>,
+        slot: U256,
+        value: Option<U256>,
+    ) -> Option<U256> {
+        let interpreter = &mut *context.interpreter;
+        if interpreter.extend.interruption_outcome.is_some() {
+            return None;
+        }
+        let sdk = context.host.sdk_mut();
+        // DANGER: first the gas of what ran in front, as `sync_evm_gas` of `EthVM` charges it ahead of a
+        // request. That one cannot be shared: in a function of its own it changes the deployed Wasm.
+        let committed = &mut interpreter.extend.committed_gas;
+        let in_front = committed
+            .remaining()
+            .saturating_sub(interpreter.gas.remaining());
+        sdk.charge_fuel(in_front.saturating_mul(FUEL_DENOM_RATE));
+        *committed = interpreter.gas;
+        let (was, cost) = sdk.slot_in_place(slot, value)?;
+        assert!(
+            interpreter.gas.record_regular_cost(cost),
+            "evm: a slot in place costs more than the frame has"
+        );
+        // DANGER: the host has charged this already, see `go_on_with` of `EthVM`.
+        interpreter.extend.committed_gas = interpreter.gas;
+        Some(was)
     }
 }
 

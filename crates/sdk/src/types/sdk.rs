@@ -169,6 +169,16 @@ pub trait SystemAPI: SharedAPI {
         None
     }
 
+    /// Reads a slot of the frame's contract, or writes `value` there, as the request for it does. It gives
+    /// what the slot had, which says nothing for a write, and the gas that the host has charged for it.
+    /// None where only the request can say how it goes: the host has done nothing then.
+    ///
+    /// All fuel up to here has to be charged before.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot_in_place(&mut self, _slot: U256, _value: Option<U256>) -> Option<(U256, u64)> {
+        None
+    }
+
     fn write_contract_metadata(&mut self, metadata: Bytes);
 
     fn contract_metadata(&self) -> Bytes;

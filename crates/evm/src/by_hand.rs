@@ -26,7 +26,7 @@ use revm_interpreter::{
 
 /// The opcodes that the loop has a handler for.
 ///
-/// None of them asks the host. One that does runs twice, and the second time takes the host's answer
+/// None of them asks the host. One that does can run twice, and the second time takes the host's answer
 /// out of the interpreter, which the loop does not know of. Such an opcode has no price in the table
 /// of [`build_gas_table`], for it is charged by the host.
 static KNOWN: [bool; 256] = KNOWN_OPCODES;

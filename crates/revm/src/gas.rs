@@ -10,6 +10,15 @@ pub(crate) enum SstoreGasError<E> {
     Store(E),
 }
 
+/// What an SLOAD costs.
+pub(crate) fn sload_cost(gas_params: &GasParams, is_cold: bool) -> u64 {
+    if is_cold {
+        gas_params.cold_storage_cost()
+    } else {
+        gas_params.warm_storage_read_cost()
+    }
+}
+
 /// Charges an SSTORE the way the EVM interpreter does, in the same order: the static cost, the
 /// dynamic cost of the transition, the EIP-8037 state gas for a slot that leaves its original zero
 /// (only once Amsterdam enables it), and finally the refund.

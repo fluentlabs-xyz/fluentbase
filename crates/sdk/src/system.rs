@@ -326,6 +326,11 @@ impl<API: Host> SystemAPI for SystemContextImpl<API> {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot_in_place(&mut self, slot: U256, value: Option<U256>) -> Option<(U256, u64)> {
+        self.native_sdk.slot(slot, value)
+    }
+
     fn write_contract_metadata(&mut self, metadata: Bytes) {
         _ = self.metadata.insert(metadata);
     }
@@ -475,6 +480,12 @@ pub trait Host {
         bytes: Bytes,
     ) -> Result<RuntimeInterruptionOutcomeV1, (SyscallInvocationParams, Bytes)> {
         Err((params, bytes))
+    }
+
+    /// See [`SystemAPI::slot_in_place`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot(&self, _slot: U256, _value: Option<U256>) -> Option<(U256, u64)> {
+        None
     }
 }
 

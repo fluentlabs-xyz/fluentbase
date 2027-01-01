@@ -9,7 +9,7 @@
 //! it ends the program: a failed frame would be a result that the chain may not have.
 use fluentbase_types::{
     system::{RuntimeExecutionOutcomeV1, RuntimeInterruptionOutcomeV1},
-    Address, Bytes, SyscallInvocationParams, B256,
+    Address, Bytes, SyscallInvocationParams, B256, U256,
 };
 
 /// A frame as the runtime's entry gets it, with the shared context as a structure (`Context` is
@@ -51,8 +51,20 @@ pub trait Root {
         fuel_consumed: u64,
     ) -> RuntimeInterruptionOutcomeV1;
 
+    /// [`Self::answer`] to a storage read of the frame's contract, or to a write of `value`, without a
+    /// request. It gives what the slot had, which says nothing for a write, and the gas that it cost
+    /// beside `fuel_consumed`.
+    ///
+    /// None where the request could fail, or where somebody is to see it. Then nothing is done or charged
+    /// yet, and the runtime makes the request.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::answer`] does.
+    fn slot(&mut self, slot: U256, value: Option<U256>, fuel_consumed: u64) -> Option<(U256, u64)>;
+
     /// The gas that the frame has by the root's own count. Of this run it holds the fuel that
-    /// [`Self::answer`] has charged, and what the answers cost.
+    /// [`Self::answer`] and [`Self::slot`] have charged, and what the answers cost.
     fn gas_left(&self) -> u64;
 }
 
@@ -72,7 +84,7 @@ pub enum End {
 #[derive(Debug, Clone)]
 pub struct Run {
     pub end: End,
-    /// The fuel charged by this run alone, without what [`Root::answer`] has had.
+    /// The fuel charged by this run alone, without what [`Root`] has had.
     pub fuel_consumed: u64,
 }
 
