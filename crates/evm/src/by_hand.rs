@@ -6,8 +6,7 @@
 //! failure its name and asks the host. So the loop decides nothing alone: what it does is what `step`
 //! would have done, and the state is revm's own at each border. One thing it takes on trust where
 //! `step` looks: a byte that the jump table marks is a JUMPDEST, by what
-//! [`AnalyzedBytecode::deserialize`](crate::bytecode::AnalyzedBytecode::deserialize) rests on. And it
-//! reads no end of the code: that a STOP is there rests on the same, see `into_bytecode` beside it.
+//! [`AnalyzedBytecode::deserialize`](crate::bytecode::AnalyzedBytecode::deserialize) rests on.
 //!
 //! The program that links this crate gives the function, and with it holds to [`State`]: only its
 //! machine has instructions of 256 bits. In our programs it is `evm_loop.s` of their `openvm` crate.
@@ -143,8 +142,7 @@ extern "C" {
     /// # Safety
     ///
     /// - `state` has the layout and the words of [`State`], and says what is so of the frame.
-    /// - `instruction` is in the code, behind which [`PADDING`] bytes can be read, and a run from
-    ///   there on comes to a STOP among them, if to nothing before.
+    /// - `instruction` is in the code, behind which [`PADDING`] zeros can be read.
     /// - The stack has room from `stack` to `stack_end`, its words are initialized up to `top`, and
     ///   `gas` is below [`GAS_END`].
     fn evm_loop(
@@ -213,8 +211,7 @@ impl ByHand {
     ///
     /// # Panics
     ///
-    /// Panics where another one exists, where fewer than [`PADDING`] bytes can be read behind the
-    /// code, and where the stack has no room.
+    /// Panics where another one exists, and where the code has no padding or the stack no room.
     pub fn new(interpreter: &mut Interpreter<InterruptingInterpreter>) -> Self {
         assert!(!PLACE.taken.replace(true), "a frame runs within another");
         // SAFETY: nobody else has it, by the assertion.
@@ -250,12 +247,8 @@ impl ByHand {
     ///
     /// # Safety
     ///
-    /// - `interpreter` is the one given to [`Self::new`], and its code, call data and the buffer of its
-    ///   stack are the same since then.
-    /// - Its code comes from `AnalyzedBytecode::into_bytecode`. In a copy the [`PADDING`] bytes
-    ///   behind the code are zeros. Where the code runs in its metadata they are only there: that it
-    ///   ends in front of those that are no padding rests on the canonical writer of the metadata, as
-    ///   the marks of the jump table do.
+    /// `interpreter` is the one given to [`Self::new`], and its code, call data and the buffer of its
+    /// stack are the same since then.
     #[inline]
     pub unsafe fn enter(&mut self, interpreter: &mut Interpreter<InterruptingInterpreter>) {
         let gas = interpreter.gas.remaining();
@@ -274,7 +267,7 @@ impl ByHand {
         let (code, stack) = (state.code, self.stack);
         // SAFETY: the code, the stack and the call data are those of `new`, by the caller; the memory
         // was asked for just now, and nothing refers to it or to the stack while the loop runs. Code
-        // that `step` runs stops at the latest at the STOP that the caller vouches for, so the next
+        // that `step` runs stops at the latest at the first zero of the padding, so the next
         // instruction is in front of it. The loop makes the stack no longer than its room, and writes
         // each word of stack and memory before it counts it. A growth of the memory is noted with the
         // price that the loop took.
