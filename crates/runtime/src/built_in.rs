@@ -9,7 +9,7 @@
 //! it ends the program: a failed frame would be a result that the chain may not have.
 use fluentbase_types::{
     system::{RuntimeExecutionOutcomeV1, RuntimeInterruptionOutcomeV1},
-    Address, Bytes, SyscallInvocationParams, B256,
+    Address, Bytes, SyscallInvocationParams, B256, U256,
 };
 
 /// A frame as the runtime's entry gets it, with the shared context as a structure (`Context` is
@@ -31,6 +31,43 @@ pub struct Answer {
     pub outcome: RuntimeInterruptionOutcomeV1,
 }
 
+/// The root, for as long as a runtime runs in one of its frames.
+///
+/// A runtime may have a request answered in place, where it waits for it, if no answer to it needs
+/// another frame. The answer and what the root does for it are those that [`Run`] and
+/// [`BuiltInRuntime::resume`] have for the same request.
+pub trait Root {
+    /// Charges the frame the fuel of this run up to here and answers the request, whose `params.input`
+    /// is a range of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// It ends the program where the frame has not so much fuel, where the state cannot say what is
+    /// asked and where the request opens a frame.
+    fn answer(
+        &mut self,
+        params: SyscallInvocationParams,
+        bytes: Bytes,
+        fuel_consumed: u64,
+    ) -> RuntimeInterruptionOutcomeV1;
+
+    /// [`Self::answer`] to a storage read of the frame's contract, or to a write of `value`, without a
+    /// request. It gives what the slot had, which says nothing for a write, and the gas that it cost
+    /// beside `fuel_consumed`.
+    ///
+    /// None where the request could fail, or where somebody is to see it. Then nothing is done or charged
+    /// yet, and the runtime makes the request.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::answer`] does.
+    fn slot(&mut self, slot: U256, value: Option<U256>, fuel_consumed: u64) -> Option<(U256, u64)>;
+
+    /// The gas that the frame has by the root's own count. Of this run it holds the fuel that
+    /// [`Self::answer`] and [`Self::slot`] have charged, and what the answers cost.
+    fn gas_left(&self) -> u64;
+}
+
 /// How a run of the runtime ended.
 #[derive(Debug, Clone)]
 pub enum End {
@@ -47,14 +84,14 @@ pub enum End {
 #[derive(Debug, Clone)]
 pub struct Run {
     pub end: End,
-    /// The fuel charged by this run alone.
+    /// The fuel charged by this run alone, without what [`Root`] has had.
     pub fuel_consumed: u64,
 }
 
 /// A runtime that keeps the state of its waiting frames itself, last in, first out.
 pub trait BuiltInRuntime<Context> {
-    fn start(&self, frame: Frame<Context>) -> Run;
-    fn resume(&self, answer: Answer) -> Run;
+    fn start(&self, frame: Frame<Context>, root: &mut impl Root) -> Run;
+    fn resume(&self, answer: Answer, root: &mut impl Root) -> Run;
 }
 
 /// No runtime.
@@ -62,11 +99,11 @@ pub trait BuiltInRuntime<Context> {
 pub enum Never {}
 
 impl<Context> BuiltInRuntime<Context> for Never {
-    fn start(&self, _frame: Frame<Context>) -> Run {
+    fn start(&self, _frame: Frame<Context>, _root: &mut impl Root) -> Run {
         match *self {}
     }
 
-    fn resume(&self, _answer: Answer) -> Run {
+    fn resume(&self, _answer: Answer, _root: &mut impl Root) -> Run {
         match *self {}
     }
 }

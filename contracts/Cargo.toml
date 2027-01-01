@@ -21,7 +21,7 @@ fluentbase-sdk = { path = "../crates/sdk", default-features = false }
 fluentbase-evm = { path = "../crates/evm", default-features = false }
 fluentbase-testing = { path = "../crates/testing", default-features = false }
 # The revm whose account code holds the register form of rWasm.
-revm-precompile = { git = "https://github.com/fluentlabs-xyz/revm-rwasm.git", rev = "6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2", default-features = false }
+revm-precompile = { git = "https://github.com/fluentlabs-xyz/revm-rwasm.git", rev = "e0cd8c375ef73e5a229a229f1ba26633a202e4fb", default-features = false }
 # misc
 alloy-json-abi = { version = "1.6.1", features = ["serde_json"] }
 alloy-sol-types = { version = "1.6.1" }
@@ -54,7 +54,7 @@ tiny-keccak = { git = "https://github.com/fluentlabs-xyz/tiny-keccak.git", branc
 
 # The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
 # contract have one revision, and whoever proves the chain's blocks has it too.
-rwasm = { git = "https://github.com/fluentlabs-xyz/rwasm.git", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
+rwasm = { git = "https://github.com/fluentlabs-xyz/rwasm.git", rev = "997c05bfd57213056f533ded3acf896833854896" }
 #bls12_381 = { git = "https://github.com/rwasm-patches/bls12_381.git", branch = "rwasm" }
 # patch revm
 #revm-precompile = { path = "../../revm-rwasm/crates/precompile", default-features = false }

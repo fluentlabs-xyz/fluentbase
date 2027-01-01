@@ -47,4 +47,4 @@ tiny-keccak = { git = "https://github.com/fluentlabs-xyz/tiny-keccak.git", branc
 
 # The compiler of all rWasm that the chain stores: the genesis, the Wasm runtime and the upgrade
 # contract have one revision, and whoever proves the chain's blocks has it too.
-rwasm = { git = "https://github.com/fluentlabs-xyz/rwasm.git", rev = "f6a71c6ff2532a65d51b46e9d86905f1c4787e53" }
+rwasm = { git = "https://github.com/fluentlabs-xyz/rwasm.git", rev = "997c05bfd57213056f533ded3acf896833854896" }

@@ -162,6 +162,24 @@ pub trait SystemAPI: SharedAPI {
 
     fn unique_key(&self) -> u32;
 
+    /// The answer to the request that was made last, if the host gives it while the runtime waits here.
+    /// If not, `SystemContextImpl::take_request` still has the request. Only a native carrier has such a host.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn answered_in_place(&mut self) -> Option<RuntimeInterruptionOutcomeV1> {
+        None
+    }
+
+    /// Reads a slot of the frame's contract, or writes `value` there, as the request for it does. It gives
+    /// what the slot had, which says nothing for a write, and the gas that the host has charged for it.
+    /// None where only the request can say how it goes: the host has done nothing then. A state without an
+    /// answer ends the program.
+    ///
+    /// All fuel up to here has to be charged before.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn slot_in_place(&mut self, _slot: U256, _value: Option<U256>) -> Option<(U256, u64)> {
+        None
+    }
+
     fn write_contract_metadata(&mut self, metadata: Bytes);
 
     fn contract_metadata(&self) -> Bytes;

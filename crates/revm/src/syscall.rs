@@ -8,7 +8,7 @@
 
 use crate::{
     api::RwasmFrame,
-    gas::{sstore_gas, SstoreGasError},
+    gas::{sload_cost, sstore_gas, SstoreGasError},
     stored_module::module_to_install,
     types::{is_evm_system_precompile, load_account_delegated},
     ExecutionResult, NextAction,
@@ -318,11 +318,7 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 ctx.journal_mut()
                     .sload_skip_cold_load(current_target_address, slot, skip_cold);
             let value = unwrap_journal_load_error!(result);
-            charge_regular_gas!(if value.is_cold {
-                ctx.cfg().gas_params().cold_storage_cost()
-            } else {
-                ctx.cfg().gas_params().warm_storage_read_cost()
-            });
+            charge_regular_gas!(sload_cost(ctx.cfg().gas_params(), value.is_cold));
             inspect!(opcode::SLOAD, [slot], [value.data]);
             let output: [u8; 32] = value.to_le_bytes();
             return_result!(output, Ok)
@@ -1189,11 +1185,7 @@ pub(crate) fn execute_rwasm_interruption<CTX: ContextTr, INSP: Inspector<CTX>>(
                 ctx.journal_mut()
                     .sload_skip_cold_load(account_owner_address, slot, skip_cold);
             let value = unwrap_journal_load_error!(result);
-            charge_regular_gas!(if value.is_cold {
-                ctx.cfg().gas_params().cold_storage_cost()
-            } else {
-                ctx.cfg().gas_params().warm_storage_read_cost()
-            });
+            charge_regular_gas!(sload_cost(ctx.cfg().gas_params(), value.is_cold));
             let output: [u8; U256::BYTES] = value.to_le_bytes();
             return_result!(output, Ok);
         }

@@ -3844,7 +3844,7 @@ checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 [[package]]
 name = "revm"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "revm-bytecode",
  "revm-context",
@@ -3862,7 +3862,7 @@ dependencies = [
 [[package]]
 name = "revm-bytecode"
 version = "43.0.0"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "bitvec",
  "phf",
@@ -3874,7 +3874,7 @@ dependencies = [
 [[package]]
 name = "revm-context"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "bitvec",
  "cfg-if",
@@ -3890,7 +3890,7 @@ dependencies = [
 [[package]]
 name = "revm-context-interface"
 version = "43.0.2"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "alloy-eip2930",
  "alloy-eip7702",
@@ -3905,7 +3905,7 @@ dependencies = [
 [[package]]
 name = "revm-database"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "alloy-eips",
  "derive_more 2.1.1",
@@ -3920,7 +3920,7 @@ dependencies = [
 [[package]]
 name = "revm-database-interface"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "auto_impl",
  "either",
@@ -3933,7 +3933,7 @@ dependencies = [
 [[package]]
 name = "revm-handler"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "auto_impl",
  "derive-where",
@@ -3951,7 +3951,7 @@ dependencies = [
 [[package]]
 name = "revm-inspector"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "auto_impl",
  "either",
@@ -3968,7 +3968,7 @@ dependencies = [
 [[package]]
 name = "revm-interpreter"
 version = "43.0.2"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "revm-bytecode",
  "revm-context-interface",
@@ -3980,7 +3980,7 @@ dependencies = [
 [[package]]
 name = "revm-precompile"
 version = "43.0.3"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "ark-bls12-381",
  "ark-bn254",
@@ -4003,7 +4003,7 @@ dependencies = [
 [[package]]
 name = "revm-primitives"
 version = "43.0.0"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "alloy-primitives",
  "once_cell",
@@ -4013,7 +4013,7 @@ dependencies = [
 [[package]]
 name = "revm-state"
 version = "43.0.1"
-source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2#6b198e9c7e38bd50d5083f88ec18c7c59d83f6d2"
+source = "git+https://github.com/fluentlabs-xyz/revm-rwasm.git?rev=e0cd8c375ef73e5a229a229f1ba26633a202e4fb#e0cd8c375ef73e5a229a229f1ba26633a202e4fb"
 dependencies = [
  "alloy-eip7928",
  "bitflags",
@@ -4160,7 +4160,7 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 [[package]]
 name = "rwasm"
 version = "0.7.3"
-source = "git+https://github.com/fluentlabs-xyz/rwasm.git?rev=f6a71c6ff2532a65d51b46e9d86905f1c4787e53#f6a71c6ff2532a65d51b46e9d86905f1c4787e53"
+source = "git+https://github.com/fluentlabs-xyz/rwasm.git?rev=997c05bfd57213056f533ded3acf896833854896#997c05bfd57213056f533ded3acf896833854896"
 dependencies = [
  "hashbrown 0.17.1",
  "lru",

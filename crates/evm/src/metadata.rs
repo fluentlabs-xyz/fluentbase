@@ -26,7 +26,11 @@ impl EthereumMetadata {
         }
         Some(match B256::from_slice(&metadata[0..32]) {
             ETHEREUM_METADATA_VERSION_ANALYZED => {
-                Self::Analyzed(AnalyzedBytecode::deserialize(&metadata[32..]).ok()?)
+                #[cfg(target_arch = "wasm32")]
+                let stored = &metadata[32..];
+                #[cfg(not(target_arch = "wasm32"))]
+                let stored = &metadata.slice(32..);
+                Self::Analyzed(AnalyzedBytecode::deserialize(stored).ok()?)
             }
             hash => {
                 let bytecode = metadata.slice(32..);
@@ -215,6 +219,21 @@ mod tests {
         // The original code length follows the version and code hash.
         metadata[64..72].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(EthereumMetadata::read_from_bytes(&metadata.into()).is_none());
+    }
+
+    #[test]
+    fn analyzed_code_is_read_without_a_copy() {
+        let metadata = EthereumMetadata::new_analyzed(Bytes::from_static(&[0x60, 0x00, 0x5b]));
+        let metadata = metadata.write_to_bytes();
+        let Some(EthereumMetadata::Analyzed(code)) = EthereumMetadata::read_from_bytes(&metadata)
+        else {
+            panic!("the metadata was written analyzed");
+        };
+        // behind the version, the hash, the length and the length of the padded code
+        assert_eq!(
+            code.as_slice().as_ptr_range(),
+            metadata[80..83].as_ptr_range()
+        );
     }
 
     #[test]
